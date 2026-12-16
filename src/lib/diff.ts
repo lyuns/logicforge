@@ -125,18 +125,26 @@ export function computeMachineDiff(
   return items;
 }
 
+export interface DiffFormatStrings {
+  header: (id: string, title: string) => string;
+  sectionDiff: string;
+  sectionJson: string;
+  noChanges: string;
+}
+
 /**
- * Formats the Diff + final JSON as a concise Markdown block ready to paste back into Claude.
+ * Formats the Diff + final JSON as a concise Markdown block ready to paste back into Codex / Claude.
  */
 export function formatClaudeFeedbackMarkdown(
   idea: IdeaDocument,
   baseline: StateMachineConfig,
   current: StateMachineConfig,
+  strings?: DiffFormatStrings,
 ): string {
   const diffs = computeMachineDiff(baseline, current);
   const diffSection =
     diffs.length === 0
-      ? '- （画布与基准版本暂无结构性差异）'
+      ? (strings?.noChanges ?? '- (No structural changes compared to baseline)')
       : diffs
           .map((d) => {
             const prefix = d.kind === 'added' ? '+' : d.kind === 'removed' ? '-' : '~';
@@ -145,12 +153,14 @@ export function formatClaudeFeedbackMarkdown(
           .join('\n');
 
   return [
-    `我在 **LogicForge** 中调整了思路 \`${idea.id}\`（${idea.title}），请基于以下变更继续分析并同步：`,
+    strings
+      ? strings.header(idea.id, idea.title)
+      : `I updated idea \`${idea.id}\` (${idea.title}) in **LogicForge**. Please review these changes and continue:`,
     '',
-    '### 手动修改 Diff',
+    strings?.sectionDiff ?? '### Manual Diff',
     diffSection,
     '',
-    '### 最终状态机 JSON',
+    strings?.sectionJson ?? '### Final State Machine JSON',
     '```json',
     JSON.stringify(current, null, 2),
     '```',

@@ -59,6 +59,7 @@ import {
   type StudioNode,
 } from '../lib/layout';
 import type { AvailableEvent, SimLogEntry } from '../lib/simulator';
+import { useI18n } from '../lib/i18n';
 import { StateNode } from './StateNode';
 import { TransitionEdge } from './TransitionEdge';
 
@@ -105,6 +106,7 @@ function CanvasInner({
   onSimReset,
   onChangeMachine,
 }: CanvasWorkspaceProps) {
+  const { t } = useI18n();
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>([]);
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('DOWN');
@@ -791,7 +793,7 @@ function CanvasInner({
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Plus className="h-3.5 w-3.5 text-cyan-500" />
-            添加状态
+            {t.addState}
           </button>
 
           <div className="h-4 w-px bg-slate-200 dark:bg-slate-800" />
@@ -799,28 +801,28 @@ function CanvasInner({
           <button
             type="button"
             onClick={() => void runLayout(layoutDirection, true, true, true)}
-            title="使用 ELK 正交布线重新排版（消除交叉与重叠）"
+            title={t.elkRelayoutTooltip}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <LayoutGrid className="h-3.5 w-3.5 text-indigo-500" />
-            ELK 重排
+            {t.elkRelayout}
           </button>
 
           <button
             type="button"
             onClick={toggleDirection}
-            title="切换画布排版方向（纵向 TB / 横向 LR）"
+            title={t.dirTooltip}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             {layoutDirection === 'DOWN' ? (
               <>
                 <ArrowDownUp className="h-3.5 w-3.5 text-cyan-500" />
-                纵向
+                {t.dirVertical}
               </>
             ) : (
               <>
                 <ArrowLeftRight className="h-3.5 w-3.5 text-cyan-500" />
-                横向
+                {t.dirHorizontal}
               </>
             )}
           </button>
@@ -828,17 +830,17 @@ function CanvasInner({
           <button
             type="button"
             onClick={cycleLabelDensity}
-            title="切换连线标签密度：完整（含Guard）/ 精简（仅事件名）/ 聚焦（悬停展开）"
+            title={t.densityTooltip}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Eye className="h-3.5 w-3.5 text-violet-500" />
-            {labelDensity === 'full' ? '完整标签' : labelDensity === 'compact' ? '精简标签' : '聚焦标签'}
+            {labelDensity === 'full' ? t.densityFull : labelDensity === 'compact' ? t.densityCompact : t.densityFocus}
           </button>
 
           <button
             type="button"
             onClick={handleExportSvg}
-            title="导出高清矢量 SVG 图表"
+            title={t.exportSvgTooltip}
             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Download className="h-3.5 w-3.5 text-emerald-500" />
@@ -848,7 +850,7 @@ function CanvasInner({
           <button
             type="button"
             onClick={() => setShowMinimap((v) => !v)}
-            title={showMinimap ? '隐藏小地图' : '显示小地图'}
+            title={showMinimap ? t.minimapHide : t.minimapShow}
             className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
               showMinimap
                 ? 'bg-slate-100 text-cyan-600 dark:bg-slate-800 dark:text-cyan-400'
@@ -873,9 +875,9 @@ function CanvasInner({
             }`}
           >
             <Activity className="h-3.5 w-3.5" />
-            <span className="font-mono font-semibold">体检 {health.score}/100</span>
-            {issueCounts.errors > 0 && <span>· {issueCounts.errors} 隐患</span>}
-            {issueCounts.warnings > 0 && <span>· {issueCounts.warnings} 警告</span>}
+            <span className="font-mono font-semibold">{t.healthPill(health.score)}</span>
+            {issueCounts.errors > 0 && <span>{t.healthErrors(issueCounts.errors)}</span>}
+            {issueCounts.warnings > 0 && <span>{t.healthWarnings(issueCounts.warnings)}</span>}
             {healthDrawerOpen ? (
               <ChevronDown className="h-3.5 w-3.5 opacity-70" />
             ) : (
@@ -893,7 +895,7 @@ function CanvasInner({
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-              新增状态节点
+              {t.addStateHeading}
             </span>
             <button
               type="button"
@@ -907,7 +909,7 @@ function CanvasInner({
             type="text"
             value={newStateName}
             onChange={(e) => setNewStateName(e.target.value)}
-            placeholder="例如：VERIFYING_TOKEN"
+            placeholder={t.addStatePlaceholder}
             autoFocus
             className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
           />
@@ -918,13 +920,13 @@ function CanvasInner({
               onChange={(e) => setNewStateAsync(e.target.checked)}
               className="rounded border-slate-300 text-cyan-600"
             />
-            标记为异步状态（meta.isAsync）
+            {t.addStateAsyncLabel}
           </label>
           <button
             type="submit"
             className="mt-3 w-full rounded-lg bg-cyan-600 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500"
           >
-            添加到画布
+            {t.addStateSubmit}
           </button>
         </form>
       )}
@@ -938,7 +940,7 @@ function CanvasInner({
           <div className="mb-2 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
               <GitBranch className="h-3.5 w-3.5 text-cyan-500" />
-              新建状态转移连线
+              {t.connectHeading}
             </span>
             <button
               type="button"
@@ -956,7 +958,7 @@ function CanvasInner({
               type="text"
               value={newEventName}
               onChange={(e) => setNewEventName(e.target.value)}
-              placeholder="事件名称，如 PAY_SUCCESS / RETRY"
+              placeholder={t.connectEventPlaceholder}
               autoFocus
               className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
@@ -964,14 +966,14 @@ function CanvasInner({
               type="text"
               value={newEventGuard}
               onChange={(e) => setNewEventGuard(e.target.value)}
-              placeholder="可选 Guard 守卫，如 canRetry"
+              placeholder={t.connectGuardPlaceholder}
               className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <input
               type="text"
               value={newEventActions}
               onChange={(e) => setNewEventActions(e.target.value)}
-              placeholder="可选 Actions（逗号分隔），如 logStart, notify"
+              placeholder={t.connectActionsPlaceholder}
               className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
@@ -981,13 +983,13 @@ function CanvasInner({
               onClick={() => setPendingConn(null)}
               className="rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              取消
+              {t.cancel}
             </button>
             <button
               type="submit"
               className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-500"
             >
-              确认连线
+              {t.confirmConnect}
             </button>
           </div>
         </form>
@@ -998,13 +1000,13 @@ function CanvasInner({
         <div className="absolute right-3 top-14 z-30 max-h-[75%] w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white/98 p-3.5 shadow-2xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/98">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              可视化编辑状态（无需手写 JSON）
+              {t.nodeInspectorHeading}
             </span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={deleteSelectedState}
-                title="删除此状态节点"
+                title={t.nodeDeleteTitle}
                 className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -1032,13 +1034,13 @@ function CanvasInner({
               disabled={!renameDraft.trim() || renameDraft.trim().toUpperCase() === selectedStateId}
               className="rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-35 dark:bg-cyan-500 dark:text-slate-950"
             >
-              改名
+              {t.nodeRenameBtn}
             </button>
           </form>
 
           <div className="mt-3 space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-slate-500 dark:text-slate-400">节点类型</span>
+              <span className="text-slate-500 dark:text-slate-400">{t.nodeTypeLabel}</span>
               <select
                 value={selectedNodeConfig.type ?? 'atomic'}
                 onChange={(e) =>
@@ -1048,15 +1050,15 @@ function CanvasInner({
                 }
                 className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
               >
-                <option value="atomic">atomic（普通态）</option>
-                <option value="final">final（终态）</option>
+                <option value="atomic">{t.nodeTypeAtomic}</option>
+                <option value="final">{t.nodeTypeFinal}</option>
                 <option value="compound">compound</option>
                 <option value="parallel">parallel</option>
               </select>
             </div>
 
             <label className="flex cursor-pointer items-center justify-between">
-              <span className="text-slate-500 dark:text-slate-400">异步状态 (isAsync)</span>
+              <span className="text-slate-500 dark:text-slate-400">{t.nodeAsyncLabel}</span>
               <input
                 type="checkbox"
                 checked={Boolean(selectedNodeConfig.meta?.isAsync)}
@@ -1069,7 +1071,7 @@ function CanvasInner({
             </label>
 
             <label className="flex cursor-pointer items-center justify-between">
-              <span className="text-slate-500 dark:text-slate-400">设为初始状态</span>
+              <span className="text-slate-500 dark:text-slate-400">{t.nodeInitialLabel}</span>
               <input
                 type="checkbox"
                 checked={machine.initial === selectedStateId}
@@ -1083,7 +1085,7 @@ function CanvasInner({
             </label>
 
             <div>
-              <span className="mb-1 block text-slate-500 dark:text-slate-400">业务含义描述</span>
+              <span className="mb-1 block text-slate-500 dark:text-slate-400">{t.nodeDescLabel}</span>
               <textarea
                 rows={2}
                 value={selectedNodeConfig.description ?? ''}
@@ -1100,14 +1102,14 @@ function CanvasInner({
             {selectedNodeConfig.type !== 'final' && (
               <div className="border-t border-slate-200 pt-2.5 dark:border-slate-800">
                 <div className="mb-1.5 font-semibold text-slate-700 dark:text-slate-200">
-                  + 添加出边事件（或直接拖拽连线）
+                  {t.nodeAddTransitionHeading}
                 </div>
                 <form onSubmit={handleInlineAddTransition} className="space-y-1.5">
                   <input
                     type="text"
                     value={inlineEvent}
                     onChange={(e) => setInlineEvent(e.target.value)}
-                    placeholder="事件名，如 SUBMIT / TIMEOUT"
+                    placeholder={t.nodeInlineEventPlaceholder}
                     className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
                   />
                   <div className="flex gap-1.5">
@@ -1126,7 +1128,7 @@ function CanvasInner({
                       type="text"
                       value={inlineGuard}
                       onChange={(e) => setInlineGuard(e.target.value)}
-                      placeholder="Guard(可选)"
+                      placeholder={t.nodeInlineGuardPlaceholder}
                       className="w-24 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
                     />
                   </div>
@@ -1134,7 +1136,7 @@ function CanvasInner({
                     type="submit"
                     className="w-full rounded-md bg-cyan-600 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500"
                   >
-                    添加转移分支
+                    {t.nodeInlineAddBtn}
                   </button>
                 </form>
               </div>
@@ -1149,7 +1151,7 @@ function CanvasInner({
           <div className="flex items-center justify-between">
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                可视化编辑连线转移
+                {t.edgeInspectorHeading}
               </div>
               <div className="font-mono text-xs font-semibold text-cyan-600 dark:text-cyan-400">
                 {liveSelectedEdge.data.sourceState} → {liveSelectedEdge.data.targetState}
@@ -1176,7 +1178,7 @@ function CanvasInner({
                   <button
                     type="button"
                     onClick={() => deleteTransitionItem(liveSelectedEdge.data!.sourceState, item)}
-                    title="删除此转移分支"
+                    title={t.edgeDeleteBranchTitle}
                     className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -1184,7 +1186,7 @@ function CanvasInner({
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <span className="w-12 shrink-0 text-[10.5px] text-slate-400">目标态</span>
+                  <span className="w-12 shrink-0 text-[10.5px] text-slate-400">{t.edgeTargetLabel}</span>
                   <select
                     value={liveSelectedEdge.data!.targetState}
                     onChange={(e) =>
@@ -1212,7 +1214,7 @@ function CanvasInner({
                         guard: e.target.value,
                       })
                     }
-                    placeholder="守卫条件名（可选）"
+                    placeholder={t.edgeGuardPlaceholder}
                     className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900"
                   />
                 </div>
@@ -1227,7 +1229,7 @@ function CanvasInner({
                         actionsText: e.target.value,
                       })
                     }
-                    placeholder="逗号分隔动作名（可选）"
+                    placeholder={t.edgeActionsPlaceholder}
                     className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900"
                   />
                 </div>
@@ -1297,7 +1299,7 @@ function CanvasInner({
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                    当前：{simActiveState}
+                    {t.simHudCurrent}: {simActiveState}
                   </span>
                   {activeSimNodeDesc && (
                     <span className="truncate text-xs text-slate-600 dark:text-slate-300">
@@ -1320,12 +1322,12 @@ function CanvasInner({
                       {autoPlaying ? (
                         <>
                           <Pause className="h-3.5 w-3.5" />
-                          暂停演示
+                          {t.simPausePlay}
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-3.5 w-3.5" />
-                          一键演示主流程
+                          {t.simAutoPlay}
                         </>
                       )}
                     </button>
@@ -1339,14 +1341,14 @@ function CanvasInner({
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    重来
+                    {t.simReset}
                   </button>
                 </div>
               </div>
 
               {/* Breadcrumb path */}
               <div className="mt-2 flex flex-wrap items-center gap-1 text-[10.5px] text-slate-400">
-                <span className="mr-1 font-medium">已走路径：</span>
+                <span className="mr-1 font-medium">{t.simTrailLabel}</span>
                 {simTrail.map((st, idx) => (
                   <span key={`${st}-${idx}`} className="inline-flex items-center gap-1">
                     {idx > 0 && <ChevronRight className="h-3 w-3 opacity-50" />}
@@ -1366,21 +1368,17 @@ function CanvasInner({
               {/* Next Actionable Event Buttons */}
               <div className="mt-2.5 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
                 {simDone ? (
-                  <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-700 dark:text-emerald-300">
                     <span className="inline-flex items-center gap-1.5 font-semibold">
                       <CheckCircle2 className="h-4 w-4" />
-                      已到达终态「{simActiveState}」，本轮闭环推演完成！
+                      {t.simDoneMessage(simActiveState)}
                     </span>
-                    <span className="text-[11px] text-slate-400">
-                      可在右侧切换 Guard 开关，点击“重来”体验异常/重试分支
-                    </span>
+                    <span className="text-[11px] text-slate-400">{t.simDoneHint}</span>
                   </div>
                 ) : (
                   <div>
                     <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className="font-medium">
-                        下一步可触发事件（点击下方按钮，或直接点击画布上的绿色高亮连线）：
-                      </span>
+                      <span className="font-medium">{t.simNextEventsHint}</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {simEvents.map((ev) => {
@@ -1414,7 +1412,7 @@ function CanvasInner({
                             <Play className="h-3 w-3 fill-current opacity-85" />
                             <span>{display}</span>
                             <span className="text-[10.5px] font-normal opacity-85">
-                              {activeBranch ? `→ ${activeBranch.target}` : '(Guard 拦截)'}
+                              {activeBranch ? `→ ${activeBranch.target}` : t.simGuardBlocked}
                             </span>
                             {blocked && <Shield className="h-3 w-3" />}
                           </button>
@@ -1434,25 +1432,25 @@ function CanvasInner({
         <div className="max-h-40 shrink-0 overflow-y-auto border-t border-slate-200 bg-white/95 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/95">
           <div className="mb-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
             <div className="flex items-center gap-3 font-mono">
-              <span>状态: {health.metrics.totalStates}</span>
-              <span>可达: {health.metrics.reachableStates}</span>
-              <span>异步: {health.metrics.asyncStates}</span>
-              <span>终态: {health.metrics.finalStates}</span>
-              <span>环路: {health.metrics.cycleCount}</span>
+              <span>{t.metricStates}: {health.metrics.totalStates}</span>
+              <span>{t.metricReachable}: {health.metrics.reachableStates}</span>
+              <span>{t.metricAsync}: {health.metrics.asyncStates}</span>
+              <span>{t.metricFinal}: {health.metrics.finalStates}</span>
+              <span>{t.metricCycles}: {health.metrics.cycleCount}</span>
             </div>
             <button
               type="button"
               onClick={() => setHealthDrawerOpen(false)}
               className="rounded px-1.5 py-0.5 text-[11px] hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              收起
+              {t.collapse}
             </button>
           </div>
 
           {health.issues.length === 0 ? (
             <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              静态图拓扑体检全部通过：无不可达孤岛、无死胡同、异步状态均已具备异常与超时兜底、环路收敛边界清晰。
+              {t.healthAllGood}
             </div>
           ) : (
             <div className="space-y-1.5">

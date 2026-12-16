@@ -38,6 +38,7 @@ import { Sidebar } from './components/Sidebar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
 import { RightPanel, type RightTab } from './components/RightPanel';
 import { BRAND } from './lib/brand';
+import { LOCALE_OPTIONS, useI18n } from './lib/i18n';
 import { OverviewView } from './components/OverviewView';
 import { SupportModal } from './components/SupportModal';
 import { McpSetupModal } from './components/McpSetupModal';
@@ -62,6 +63,7 @@ interface ToastMessage {
 }
 
 export function App() {
+  const { locale, setLocale, t } = useI18n();
   const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [view, setView] = useState<'studio' | 'overview'>('studio');
   const [rightTab, setRightTab] = useState<RightTab>('json');
@@ -200,10 +202,7 @@ export function App() {
         if (payload.lastModifiedBy === 'claude-mcp') {
           setMcpPulse(true);
           setTimeout(() => setMcpPulse(false), 2600);
-          showToast(
-            `AI MCP 刚刚更新了 ${payload.ideaId}，画布已实时同步`,
-            'mcp',
-          );
+          showToast(t.toastMcpUpdated(payload.ideaId), 'mcp');
         }
         void envAdapter.listIdeas().then((list) => {
           setIdeas(list);
@@ -300,11 +299,11 @@ export function App() {
       ]);
       setIdeas(list);
       setSnapshots(snaps);
-      showToast(`已保存 ${saved.idea.id}（自动归档历史快照）`, 'success');
+      showToast(t.toastSaved(saved.idea.id), 'success');
     } catch (err) {
-      showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+      showToast(t.toastSaveFailed(err instanceof Error ? err.message : String(err)), 'error');
     }
-  }, [activeDoc, draftMachine, draftTitle, draftRawIdea, showToast]);
+  }, [activeDoc, draftMachine, draftTitle, draftRawIdea, showToast, t]);
 
   // Global keyboard shortcuts: Cmd/Ctrl+S save, Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo, Cmd/Ctrl+Shift+M mode switch
   useEffect(() => {
@@ -375,7 +374,7 @@ export function App() {
     });
     await refreshList(created.idea.id);
     setView('studio');
-    showToast(`已创建思路 ${created.idea.id}`, 'success');
+    showToast(t.toastCreated(created.idea.id), 'success');
   };
 
   const handleCreateFromTemplate = async (tpl: PresetTemplate) => {
@@ -393,20 +392,20 @@ export function App() {
     });
     await refreshList(created.idea.id);
     setView('studio');
-    showToast(`已导入工程模板：${tpl.title}`, 'success');
+    showToast(t.toastTemplateImported(tpl.title), 'success');
   };
 
   const handleDeleteIdea = async (id: string) => {
     await envAdapter.deleteIdea(id);
     await refreshList();
-    showToast(`已删除 ${id}`, 'info');
+    showToast(t.toastDeleted(id), 'info');
   };
 
   const handleResetDemos = async () => {
     if (!envAdapter.resetDemoTemplates) return;
     await envAdapter.resetDemoTemplates();
     await refreshList();
-    showToast('已恢复 3 个预设复杂工程模板', 'success');
+    showToast(t.toastDemosReset, 'success');
   };
 
   // XState v5 Sandbox handlers
@@ -438,17 +437,20 @@ export function App() {
 
   const handleCopyDiffForAI = useCallback(async () => {
     if (!activeDoc || !baselineMachine || !draftMachine) return;
-    const md = formatClaudeFeedbackMarkdown(activeDoc, baselineMachine, draftMachine);
+    const md = formatClaudeFeedbackMarkdown(activeDoc, baselineMachine, draftMachine, {
+      header: t.diffMdHeader,
+      sectionDiff: t.diffMdSectionDiff,
+      sectionJson: t.diffMdSectionJson,
+      noChanges: t.diffMdNoChanges,
+    });
     await navigator.clipboard.writeText(md);
     setCopiedAiSync(true);
     setTimeout(() => setCopiedAiSync(false), 2000);
     showToast(
-      envAdapter.mode === 'tauri'
-        ? '已复制 Diff 与最终 JSON；保存后本机 Codex/Claude 也可通过 MCP 直接读取'
-        : '已复制修改 Diff 与最终 JSON，直接粘贴给 Codex / Claude 即可同步',
+      envAdapter.mode === 'tauri' ? t.toastCopiedDiffDesktop : t.toastCopiedDiffWeb,
       'success',
     );
-  }, [activeDoc, baselineMachine, draftMachine, showToast]);
+  }, [activeDoc, baselineMachine, draftMachine, showToast, t]);
 
   return (
     <div className="flex h-full w-full flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -470,7 +472,7 @@ export function App() {
                 {BRAND.name}
               </div>
               <div className="font-mono text-[9.5px] text-slate-400">
-                {envAdapter.mode === 'tauri' ? 'Desktop · ~/.logicforge/ideas' : 'Web Studio · LocalStorage'}
+                {envAdapter.mode === 'tauri' ? t.desktopSubtitle : t.webSubtitle}
               </div>
             </div>
           </button>
@@ -482,7 +484,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setLeftPanelOpen((v) => !v)}
-                title={leftPanelOpen ? '收起左侧思路库' : '展开左侧思路库'}
+                title={leftPanelOpen ? t.toggleLeftPanelCollapse : t.toggleLeftPanelExpand}
                 className={`rounded-md p-1.5 transition ${
                   leftPanelOpen
                     ? 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
@@ -494,7 +496,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setRightPanelOpen((v) => !v)}
-                title={rightPanelOpen ? '收起右侧编辑器/仿真面板' : '展开右侧编辑器/仿真面板'}
+                title={rightPanelOpen ? t.toggleRightPanelCollapse : t.toggleRightPanelExpand}
                 className={`rounded-md p-1.5 transition ${
                   rightPanelOpen
                     ? 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
@@ -518,7 +520,7 @@ export function App() {
               }`}
             >
               <LayoutDashboard className="h-3 w-3" />
-              工作台
+              {t.navStudio}
             </button>
             <button
               type="button"
@@ -530,7 +532,7 @@ export function App() {
               }`}
             >
               <Sparkles className="h-3 w-3" />
-              概览与下载
+              {t.navOverview}
             </button>
           </div>
         </div>
@@ -549,12 +551,12 @@ export function App() {
                 }`}
               >
                 <Wrench className="h-3 w-3" />
-                设计
+                {t.modeDesign}
               </button>
               <button
                 type="button"
                 onClick={() => setRightTab('simulate')}
-                title="切换沙盒仿真模式 (Cmd/Ctrl+Shift+M)"
+                title={t.modeSimulateTooltip}
                 className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                   isSimulateMode
                     ? 'bg-emerald-600 text-white shadow-xs'
@@ -562,7 +564,7 @@ export function App() {
                 }`}
               >
                 <Play className="h-3 w-3 fill-current" />
-                仿真推演
+                {t.modeSimulate}
               </button>
             </div>
 
@@ -571,7 +573,7 @@ export function App() {
                 type="button"
                 disabled={undoStack.length === 0}
                 onClick={handleUndo}
-                title="撤销 (Cmd/Ctrl+Z)"
+                title={t.undoTooltip}
                 className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 <Undo2 className="h-3.5 w-3.5" />
@@ -580,7 +582,7 @@ export function App() {
                 type="button"
                 disabled={redoStack.length === 0}
                 onClick={handleRedo}
-                title="重做 (Cmd/Ctrl+Shift+Z)"
+                title={t.redoTooltip}
                 className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 <Redo2 className="h-3.5 w-3.5" />
@@ -590,7 +592,7 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleSave()}
-              title="保存更改并自动归档快照 (Cmd/Ctrl+S)"
+              title={t.saveTooltip}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 dirty
                   ? 'bg-cyan-600 text-white hover:bg-cyan-500'
@@ -598,14 +600,14 @@ export function App() {
               }`}
             >
               <Save className="h-3.5 w-3.5" />
-              保存
+              {t.save}
               {dirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
             </button>
 
             <button
               type="button"
               onClick={() => void handleCopyDiffForAI()}
-              title="一键复制当前修改 Diff 与最终 JSON，直接粘贴给 Codex / Claude"
+              title={t.syncToAiTooltip}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                 liveDiffCount > 0
                   ? 'border-violet-500/45 bg-violet-500/12 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300'
@@ -617,7 +619,7 @@ export function App() {
               ) : (
                 <Copy className="h-3.5 w-3.5 text-violet-500" />
               )}
-              <span className="hidden md:inline">同步给 AI</span>
+              <span className="hidden md:inline">{t.syncToAi}</span>
               {liveDiffCount > 0 && (
                 <span className="rounded-full bg-violet-500/20 px-1.5 font-mono text-[10px] font-semibold">
                   {liveDiffCount}
@@ -627,13 +629,13 @@ export function App() {
           </div>
         )}
 
-        {/* Right: MCP Sync Indicator + Download Desktop App + Theme + Support */}
+        {/* Right: MCP Sync Indicator + Download Desktop App + Language Switcher + Theme + Support */}
         <div className="flex items-center gap-1.5">
           {/* MCP Live Sync Status Indicator */}
           <button
             type="button"
             onClick={() => setMcpOpen(true)}
-            title="查看 Codex CLI / Claude / Cursor / VS Code MCP 挂载配置"
+            title={t.mcpTooltip}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
               mcpPulse
                 ? 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-300'
@@ -654,28 +656,50 @@ export function App() {
             {envAdapter.mode === 'tauri' ? (
               <>
                 <Bot className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">MCP 实时监听</span>
+                <span className="hidden lg:inline">{t.mcpLiveLabel}</span>
               </>
             ) : (
               <>
                 <Terminal className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">MCP 配置</span>
+                <span className="hidden lg:inline">{t.mcpConfigLabel}</span>
               </>
             )}
           </button>
 
-          {/* Prominent Download Desktop App CTA (especially helpful on GitHub Pages) */}
+          {/* Prominent Download Desktop App CTA */}
           {envAdapter.mode === 'web' && (
             <a
               href={BRAND.githubReleasesUrl}
               target="_blank"
               rel="noreferrer"
-              className="hidden items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-slate-700 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400 xl:inline-flex"
+              className="hidden items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-slate-700 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400 2xl:inline-flex"
             >
               <Download className="h-3.5 w-3.5" />
-              Download Desktop App (for Local MCP)
+              {t.downloadDesktopCta}
             </a>
           )}
+
+          {/* Trilingual Language Switcher (简 / 粵 / EN) — persisted in localStorage */}
+          <div
+            title={t.languageTooltip}
+            className="flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            {LOCALE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setLocale(opt.id)}
+                title={opt.nativeLabel}
+                className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-semibold transition ${
+                  locale === opt.id
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-cyan-300'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {opt.shortLabel}
+              </button>
+            ))}
+          </div>
 
           {/* GitHub Repo link */}
           <a
@@ -683,7 +707,7 @@ export function App() {
             target="_blank"
             rel="noreferrer"
             title="GitHub Repository"
-            className="hidden items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 lg:inline-flex"
+            className="hidden items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 xl:inline-flex"
           >
             GitHub
             <ExternalLink className="h-3 w-3 opacity-60" />
@@ -693,7 +717,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setAboutOpen(true)}
-            title="关于 LogicForge"
+            title={t.aboutTooltip}
             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             <Info className="h-3.5 w-3.5" />
@@ -702,22 +726,22 @@ export function App() {
           {/* Theme toggle */}
           <button
             type="button"
-            onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-            title={theme === 'dark' ? '切换浅色主题' : '切换暗黑主题'}
+            onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
+            title={theme === 'dark' ? t.themeToLight : t.themeToDark}
             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
 
-          {/* Restrained Support / 赞赏支持 button */}
+          {/* Restrained Support button */}
           <button
             type="button"
             onClick={() => setSupportOpen(true)}
-            title="赞赏支持开源维护"
+            title={t.supportTooltip}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition hover:border-amber-500/50 hover:bg-amber-500/10 hover:text-amber-700 dark:border-slate-800 dark:text-slate-300 dark:hover:text-amber-300"
           >
             <Coffee className="h-3.5 w-3.5 text-amber-500" />
-            <span className="hidden sm:inline">Support</span>
+            <span className="hidden sm:inline">{t.supportLabel}</span>
           </button>
         </div>
       </header>
@@ -795,7 +819,7 @@ export function App() {
                     await envAdapter.createSnapshot(activeDoc.id, reason);
                     const snaps = await envAdapter.listSnapshots(activeDoc.id);
                     setSnapshots(snaps);
-                    showToast('已创建本地快照', 'success');
+                    showToast(t.toastSnapshotCreated, 'success');
                   }}
                   onCompareSnapshot={async (snapshotId) => {
                     const snap = await envAdapter.getSnapshot(activeDoc.id, snapshotId);
@@ -812,20 +836,20 @@ export function App() {
                     setDirty(false);
                     const snaps = await envAdapter.listSnapshots(activeDoc.id);
                     setSnapshots(snaps);
-                    showToast('已回滚至选定历史快照', 'success');
+                    showToast(t.toastSnapshotRestored, 'success');
                   }}
                 />
               )}
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-400">
-              <p className="text-sm">左侧选择一个思路或新建状态机开始设计</p>
+              <p className="text-sm">{t.emptyWorkspacePrompt}</p>
               <button
                 type="button"
-                onClick={() => void handleCreateBlank('我的第一个状态机')}
+                onClick={() => void handleCreateBlank(t.defaultFirstMachineTitle)}
                 className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
               >
-                新建空白状态机
+                {t.emptyWorkspaceBtn}
               </button>
             </div>
           )}

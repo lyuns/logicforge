@@ -1,12 +1,14 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Play, Zap } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import type { StudioNode } from '../lib/layout';
 
 export const StateNode = memo(function StateNode({
   data,
   selected,
 }: NodeProps<StudioNode>) {
+  const { t } = useI18n();
   const {
     stateId,
     config,
@@ -119,11 +121,11 @@ export const StateNode = memo(function StateNode({
       ) : isSimActive ? (
         <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
           <span className="h-2 w-2 rounded-full bg-emerald-500" />
-          当前仿真激活状态
+          {t.nodeSimActiveBadge}
         </div>
       ) : (
         <p className="mt-1 truncate text-[11.5px] text-slate-500 dark:text-slate-400">
-          {config.description || (isFinal ? '流程终态节点' : '点击编辑节点描述与流转')}
+          {config.description || (isFinal ? t.nodeFinalFallback : t.nodeAtomicFallback)}
         </p>
       )}
 

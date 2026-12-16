@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import { computeMachineDiff, formatClaudeFeedbackMarkdown } from '../lib/diff';
 import { generateCodeSkeleton, type CodegenLanguage } from '../lib/codegen';
+import { useI18n } from '../lib/i18n';
 import { extractGuardNames, type AvailableEvent, type SimLogEntry } from '../lib/simulator';
 
 export type RightTab = 'json' | 'simulate' | 'history' | 'codegen';
@@ -74,6 +75,7 @@ export function RightPanel({
   onCompareSnapshot,
   onRestoreSnapshot,
 }: RightPanelProps) {
+  const { t } = useI18n();
   const [jsonDraft, setJsonDraft] = useState(() => JSON.stringify(machine, null, 2));
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [copiedDiff, setCopiedDiff] = useState(false);
@@ -96,7 +98,7 @@ export function RightPanel({
     try {
       const parsed = JSON.parse(text) as StateMachineConfig;
       if (!parsed || typeof parsed !== 'object' || !parsed.id || !parsed.initial || !parsed.states) {
-        setJsonError('JSON 必须包含 id、initial 与 states 字段');
+        setJsonError(t.jsonSchemaError);
         return;
       }
       setJsonError(null);
@@ -104,7 +106,7 @@ export function RightPanel({
         onChangeMachine(parsed);
       }
     } catch (err) {
-      setJsonError(err instanceof Error ? err.message : 'JSON 语法错误');
+      setJsonError(err instanceof Error ? err.message : t.jsonSyntaxError);
     }
   };
 
@@ -120,7 +122,12 @@ export function RightPanel({
   );
 
   const handleCopyClaudeDiff = async () => {
-    const md = formatClaudeFeedbackMarkdown(idea, effectiveBaseline, machine);
+    const md = formatClaudeFeedbackMarkdown(idea, effectiveBaseline, machine, {
+      header: t.diffMdHeader,
+      sectionDiff: t.diffMdSectionDiff,
+      sectionJson: t.diffMdSectionJson,
+      noChanges: t.diffMdNoChanges,
+    });
     await navigator.clipboard.writeText(md);
     setCopiedDiff(true);
     setTimeout(() => setCopiedDiff(false), 2000);
@@ -158,15 +165,15 @@ export function RightPanel({
   };
 
   const tabs: Array<{ id: RightTab; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: 'json', label: 'JSON', icon: <FileCode className="h-3.5 w-3.5" /> },
-    { id: 'simulate', label: '仿真', icon: <Play className="h-3.5 w-3.5" /> },
+    { id: 'json', label: t.tabJson, icon: <FileCode className="h-3.5 w-3.5" /> },
+    { id: 'simulate', label: t.tabSimulate, icon: <Play className="h-3.5 w-3.5" /> },
     {
       id: 'history',
-      label: '历史 & Diff',
+      label: t.tabHistory,
       icon: <History className="h-3.5 w-3.5" />,
       badge: diffs.length > 0 ? diffs.length : undefined,
     },
-    { id: 'codegen', label: '代码导出', icon: <Code2 className="h-3.5 w-3.5" /> },
+    { id: 'codegen', label: t.tabCodegen, icon: <Code2 className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -238,7 +245,7 @@ export function RightPanel({
           <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3">
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                XState v5 实时状态
+                {t.simLiveStateHeading}
               </div>
               <div className="mt-0.5 flex items-center gap-2 font-mono text-base font-bold text-slate-900 dark:text-white">
                 {simState}
@@ -255,7 +262,7 @@ export function RightPanel({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              重置
+              {t.simReset}
             </button>
           </div>
 
@@ -270,7 +277,7 @@ export function RightPanel({
             <div className="mt-4">
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                 <Shield className="h-3.5 w-3.5 text-amber-500" />
-                守卫条件模拟开关（Guards）
+                {t.simGuardsHeading}
               </div>
               <div className="grid grid-cols-1 gap-1.5">
                 {guardNames.map((g) => {
@@ -302,11 +309,11 @@ export function RightPanel({
           {/* Triggerable Events */}
           <div className="mt-4">
             <div className="mb-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-              触发事件（点击推演流转）
+              {t.simTriggerEventsHeading}
             </div>
             {simEvents.length === 0 ? (
               <div className="rounded-lg border border-dashed border-slate-300 p-3 text-center text-xs text-slate-400 dark:border-slate-800">
-                {simDone ? '已到达流程终态，点击“重置”可重新推演' : '当前状态无可用转移事件'}
+                {simDone ? t.simNoEventsDone : t.simNoEventsIdle}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -333,7 +340,7 @@ export function RightPanel({
                         {display}
                       </span>
                       <span className="font-mono text-[11px] text-cyan-600 dark:text-cyan-400">
-                        {activeBranch ? `→ ${activeBranch.target}` : 'guard 拦截'}
+                        {activeBranch ? `→ ${activeBranch.target}` : t.simGuardBlocked}
                       </span>
                     </button>
                   );
@@ -346,10 +353,10 @@ export function RightPanel({
           <div className="mt-5 flex-1">
             <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
               <Terminal className="h-3.5 w-3.5 text-cyan-500" />
-              流转与 Action 日志（{simLogs.length}）
+              {t.simLogsHeading(simLogs.length)}
             </div>
             {simLogs.length === 0 ? (
-              <p className="text-xs text-slate-400">点击上方事件按钮开始沙盒推演…</p>
+              <p className="text-xs text-slate-400">{t.simLogsEmpty}</p>
             ) : (
               <div className="space-y-1.5 font-mono text-[11px]">
                 {simLogs.map((log) => (
@@ -387,7 +394,7 @@ export function RightPanel({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
                 <GitCompare className="h-3.5 w-3.5 text-cyan-500" />
-                {comparingSnapId ? '与历史快照对比 Diff' : '相对基准版本的 Diff'}
+                {comparingSnapId ? t.diffCompareSnapshot : t.diffCompareBaseline}
               </div>
               {comparingSnapId && (
                 <button
@@ -398,14 +405,14 @@ export function RightPanel({
                   }}
                   className="text-[11px] text-cyan-600 hover:underline dark:text-cyan-400"
                 >
-                  切回基准对比
+                  {t.diffBackToBaseline}
                 </button>
               )}
             </div>
 
             <div className="mt-2 max-h-40 space-y-1 overflow-y-auto text-[11px]">
               {diffs.length === 0 ? (
-                <p className="text-slate-500 dark:text-slate-400">暂无结构差异</p>
+                <p className="text-slate-500 dark:text-slate-400">{t.diffNone}</p>
               ) : (
                 diffs.map((d, idx) => (
                   <div
@@ -435,12 +442,12 @@ export function RightPanel({
               {copiedDiff ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  已复制 Diff 与最终 JSON（可直接发给 Codex / Claude）
+                  {t.diffCopiedBtn}
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  复制修改 Diff 与最终 JSON
+                  {t.diffCopyBtn}
                 </>
               )}
             </button>
@@ -460,7 +467,7 @@ export function RightPanel({
               type="text"
               value={snapReason}
               onChange={(e) => setSnapReason(e.target.value)}
-              placeholder="输入快照备注（如：重构重试环前）..."
+              placeholder={t.snapPlaceholder}
               className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs outline-none focus:border-cyan-500 dark:border-slate-800 dark:bg-slate-900"
             />
             <button
@@ -468,7 +475,7 @@ export function RightPanel({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               <Save className="h-3.5 w-3.5 text-cyan-500" />
-              打快照
+              {t.snapCreateBtn}
             </button>
           </form>
 
@@ -477,12 +484,12 @@ export function RightPanel({
             <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
               <span className="inline-flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5 text-indigo-500" />
-                本地历史快照时间轴（{snapshots.length}）
+                {t.snapTimelineHeading(snapshots.length)}
               </span>
             </div>
             {snapshots.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-400 dark:border-slate-800">
-                每次保存或 AI MCP 修改都会自动归档快照，便于随时对比与回滚。
+                {t.snapEmpty}
               </p>
             ) : (
               <div className="space-y-2">
@@ -508,7 +515,7 @@ export function RightPanel({
                       <div className="mt-1 flex items-center justify-between text-[10px] text-slate-500">
                         <span>{new Date(snap.capturedAt).toLocaleString()}</span>
                         <span className="font-mono">
-                          {snap.stateCount} 态 · {snap.lastModifiedBy}
+                          {snap.stateCount} {t.sidebarStatesUnit} · {snap.lastModifiedBy}
                         </span>
                       </div>
                       <div className="mt-2 flex gap-1.5">
@@ -517,14 +524,14 @@ export function RightPanel({
                           onClick={() => void handleSelectCompareSnapshot(snap.snapshotId)}
                           className="flex-1 rounded-md border border-slate-200 bg-white py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
                         >
-                          {isComparing ? '取消对比' : '对比 Diff'}
+                          {isComparing ? t.snapCancelCompareBtn : t.snapCompareBtn}
                         </button>
                         <button
                           type="button"
                           onClick={() => void onRestoreSnapshot(snap.snapshotId)}
                           className="flex-1 rounded-md bg-indigo-600 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
                         >
-                          一键回滚
+                          {t.snapRestoreBtn}
                         </button>
                       </div>
                     </div>
@@ -557,7 +564,7 @@ export function RightPanel({
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedCode ? '已复制' : '复制'}
+                {copiedCode ? t.copiedBtn : t.copyBtn}
               </button>
               <button
                 type="button"
@@ -565,7 +572,7 @@ export function RightPanel({
                 className="inline-flex items-center gap-1 rounded-lg bg-cyan-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-cyan-500"
               >
                 <Download className="h-3.5 w-3.5" />
-                下载
+                {t.downloadBtn}
               </button>
             </div>
           </div>

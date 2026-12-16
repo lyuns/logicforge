@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { IdeaSummary } from '../types';
 import { PRESET_TEMPLATES, type PresetTemplate } from '../lib/templates';
+import { useI18n } from '../lib/i18n';
 import type { RuntimeMode } from '../lib/environment';
 
 interface SidebarProps {
@@ -42,6 +43,7 @@ export function Sidebar({
   onChangeRawIdea,
   onResetDemos,
 }: SidebarProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -59,8 +61,8 @@ export function Sidebar({
 
   const handleBlankSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const t = newTitle.trim() || '新建思路状态机';
-    onCreateBlank(t);
+    const titleVal = newTitle.trim() || t.sidebarDefaultNewTitle;
+    onCreateBlank(titleVal);
     setNewTitle('');
     setShowNewMenu(false);
   };
@@ -71,7 +73,7 @@ export function Sidebar({
       <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800/80">
         <div className="flex items-center gap-1.5">
           <span className="text-xs font-semibold tracking-wide text-slate-700 dark:text-slate-300">
-            思路库
+            {t.sidebarTitle}
           </span>
           <span className="rounded-full bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-400">
             {ideas.length}
@@ -83,7 +85,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onResetDemos}
-              title="恢复 3 个预设工程模板"
+              title={t.sidebarResetDemosTitle}
               className="rounded-md p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -95,7 +97,7 @@ export function Sidebar({
             className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-slate-700 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400"
           >
             <Plus className="h-3 w-3" />
-            新建
+            {t.sidebarNew}
           </button>
         </div>
       </div>
@@ -108,7 +110,7 @@ export function Sidebar({
               type="text"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="输入空白思路标题..."
+              placeholder={t.sidebarBlankPlaceholder}
               autoFocus
               className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
@@ -116,14 +118,14 @@ export function Sidebar({
               type="submit"
               className="rounded-md bg-cyan-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-cyan-500"
             >
-              创建
+              {t.sidebarCreate}
             </button>
           </form>
 
           <div className="mt-2.5">
             <div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
               <Sparkles className="h-3 w-3 text-cyan-500" />
-              从工程模板导入
+              {t.sidebarImportTemplate}
             </div>
             <div className="space-y-1">
               {PRESET_TEMPLATES.map((tpl) => (
@@ -155,7 +157,7 @@ export function Sidebar({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索思路标题、ID 或笔记..."
+            placeholder={t.sidebarSearchPlaceholder}
             className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-800 placeholder-slate-400 outline-none transition focus:border-cyan-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-200 dark:placeholder-slate-500"
           />
         </div>
@@ -165,7 +167,7 @@ export function Sidebar({
       <div className="flex-1 space-y-1 overflow-y-auto px-2.5 pb-2">
         {filtered.length === 0 ? (
           <div className="px-3 py-8 text-center text-xs text-slate-400">
-            没有匹配的思路文件
+            {t.sidebarEmpty}
           </div>
         ) : (
           filtered.map((item) => {
@@ -195,7 +197,7 @@ export function Sidebar({
                     <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
                       <span className="truncate">{item.id}</span>
                       <span>·</span>
-                      <span>{item.stateCount} 态</span>
+                      <span>{item.stateCount} {t.sidebarStatesUnit}</span>
                     </div>
                   </div>
                   <span
@@ -232,7 +234,7 @@ export function Sidebar({
                       e.stopPropagation();
                       onDelete(item.id);
                     }}
-                    title="删除思路"
+                    title={t.sidebarDeleteTitle}
                     className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-rose-500/15 hover:text-rose-500 group-hover:opacity-100"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -250,7 +252,7 @@ export function Sidebar({
           <div className="flex items-center gap-1.5 border-b border-slate-200 px-3 py-2 dark:border-slate-800/80">
             <FileText className="h-3.5 w-3.5 text-cyan-500" />
             <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-              原始灵感笔记 (Markdown)
+              {t.sidebarRawNotesTitle}
             </span>
           </div>
           <div className="px-3 pt-2">
@@ -258,14 +260,14 @@ export function Sidebar({
               type="text"
               value={title}
               onChange={(e) => onChangeTitle(e.target.value)}
-              placeholder="思路标题..."
+              placeholder={t.sidebarTitlePlaceholder}
               className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-800 outline-none focus:border-cyan-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>
           <textarea
             value={rawIdea}
             onChange={(e) => onChangeRawIdea(e.target.value)}
-            placeholder="记录你的原始架构思路、业务约束或边界条件（供自己回顾及 Codex / Claude 等 MCP 读取）..."
+            placeholder={t.sidebarRawNotesPlaceholder}
             className="flex-1 resize-none bg-transparent p-3 text-xs leading-relaxed text-slate-700 placeholder-slate-400 outline-none dark:text-slate-300 dark:placeholder-slate-600"
           />
         </div>

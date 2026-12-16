@@ -1,5 +1,6 @@
 import { ExternalLink, GitBranch, Info, Scale, X } from 'lucide-react';
 import { BRAND } from '../lib/brand';
+import { useI18n } from '../lib/i18n';
 import type { WorkspaceInfo } from '../types';
 
 interface AboutModalProps {
@@ -9,6 +10,7 @@ interface AboutModalProps {
 }
 
 export function AboutModal({ open, onClose, workspaceInfo }: AboutModalProps) {
+  const { t } = useI18n();
   if (!open) return null;
 
   return (
@@ -53,14 +55,14 @@ export function AboutModal({ open, onClose, workspaceInfo }: AboutModalProps) {
             <Scale className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-500" />
             <div>
               <div className="font-semibold text-slate-900 dark:text-slate-100">
-                开源协议：{BRAND.license} License
+                {t.aboutLicenseHeading}
               </div>
               <p className="mt-0.5 leading-relaxed text-slate-500 dark:text-slate-400">
-                本项目采用 Apache-2.0 协议完全开源；核心状态机沙盒仿真引擎基于{' '}
+                {t.aboutLicenseBodyPrefix}
                 <strong className="font-medium text-slate-700 dark:text-slate-200">
-                  MIT 协议的 XState (v5)
-                </strong>{' '}
-                构建，可视化编排采用 React Flow 与 ELKjs，桌面壳与原生 MCP 服务端基于 Tauri 2.0 与 Rust 构建。
+                  {t.aboutLicenseXstateHighlight}
+                </strong>
+                {t.aboutLicenseBodySuffix}
               </p>
             </div>
           </div>
@@ -69,13 +71,13 @@ export function AboutModal({ open, onClose, workspaceInfo }: AboutModalProps) {
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
             <div className="min-w-0 flex-1">
               <div className="font-medium text-slate-800 dark:text-slate-200">
-                本地数据存储目录
+                {t.aboutDataDirHeading}
               </div>
               <div className="mt-0.5 truncate font-mono text-[11px]">
                 {workspaceInfo?.ideasDir ?? BRAND.defaultDataDir}
               </div>
               <div className="mt-0.5 text-[10.5px] text-slate-400">
-                可通过环境变量 <code className="font-mono">{BRAND.envDataDirVar}</code> 自定义目录
+                {t.aboutDataDirEnvHint}
               </div>
             </div>
           </div>
@@ -97,7 +99,7 @@ export function AboutModal({ open, onClose, workspaceInfo }: AboutModalProps) {
             rel="noreferrer"
             className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
-            Releases 下载
+            {t.aboutReleasesBtn}
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>

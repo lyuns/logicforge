@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, Terminal, X } from 'lucide-react';
 import { BRAND } from '../lib/brand';
+import { useI18n } from '../lib/i18n';
 import type { WorkspaceInfo } from '../types';
 
 type McpClientTab = 'codex' | 'claude-code' | 'claude-desktop' | 'cursor' | 'vscode';
@@ -12,6 +13,7 @@ interface McpSetupModalProps {
 }
 
 export function McpSetupModal({ open, onClose, workspaceInfo }: McpSetupModalProps) {
+  const { t } = useI18n();
   const [activeClient, setActiveClient] = useState<McpClientTab>('codex');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -126,7 +128,7 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
           ) : (
             <Copy className="h-3 w-3" />
           )}
-          {copiedKey === key ? '已复制' : '复制'}
+          {copiedKey === key ? t.copiedBtn : t.copyBtn}
         </button>
       </div>
       <pre
@@ -153,10 +155,10 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                LogicForge MCP 多 AI 工具挂载指南
+                {t.mcpModalTitle}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                支持 Codex CLI、Claude Code、Claude Desktop、Cursor、VS Code / Windsurf 等所有标准 MCP 客户端，共享目录{' '}
+                {t.mcpModalSubtitle}{' '}
                 <code className="font-mono">{BRAND.defaultDataDir}</code>
               </p>
             </div>
@@ -196,14 +198,14 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
           <>
             {renderBlock(
               'codex-cli',
-              '方式一：Codex CLI 一键添加',
-              '推荐',
+              t.mcpCodexCliTitle,
+              t.mcpCodexCliSub,
               codexCliCmd,
               'text-emerald-700 dark:text-emerald-300',
             )}
             {renderBlock(
               'codex-toml',
-              '方式二：手动写入配置文件',
+              t.mcpCodexTomlTitle,
               '~/.codex/config.toml',
               codexToml,
               'text-slate-800 dark:text-cyan-300',
@@ -215,15 +217,15 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
           <>
             {renderBlock(
               'cc-default',
-              '默认挂载（使用 ~/.logicforge/ideas）',
-              '终端执行',
+              t.mcpCcDefaultTitle,
+              t.mcpCcDefaultSub,
               claudeCodeCmd,
               'text-emerald-700 dark:text-emerald-300',
             )}
             {renderBlock(
               'cc-custom',
-              '自定义数据目录挂载',
-              '指定 LOGICFORGE_DATA_DIR',
+              t.mcpCcCustomTitle,
+              t.mcpCcCustomSub,
               claudeCodeWithEnv,
               'text-slate-800 dark:text-cyan-300',
             )}
@@ -233,7 +235,7 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
         {activeClient === 'claude-desktop' &&
           renderBlock(
             'cd-json',
-            'Claude Desktop 配置文件',
+            t.mcpClaudeDesktopTitle,
             'claude_desktop_config.json',
             claudeDesktopJson,
             'text-slate-800 dark:text-cyan-300',
@@ -242,8 +244,8 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
         {activeClient === 'cursor' &&
           renderBlock(
             'cursor-json',
-            'Cursor MCP 配置文件',
-            '~/.cursor/mcp.json 或项目根目录 .cursor/mcp.json',
+            t.mcpCursorTitle,
+            t.mcpCursorSub,
             cursorJson,
             'text-slate-800 dark:text-cyan-300',
           )}
@@ -252,14 +254,14 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
           <>
             {renderBlock(
               'vscode-json',
-              'VS Code (GitHub Copilot MCP)',
+              t.mcpVscodeTitle,
               '.vscode/mcp.json',
               vscodeJson,
               'text-slate-800 dark:text-cyan-300',
             )}
             {renderBlock(
               'windsurf-json',
-              'Windsurf MCP 配置',
+              t.mcpWindsurfTitle,
               '~/.codeium/windsurf/mcp_config.json',
               cursorJson,
               'text-slate-800 dark:text-indigo-300',
@@ -269,15 +271,12 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
 
         <div className="mt-4 rounded-xl bg-slate-100/80 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600 dark:bg-slate-950/70 dark:text-slate-400">
           <div>
-            暴露的 5 个标准 MCP Tools：
+            {t.mcpToolsSummaryLabel}
             <span className="ml-1 font-mono text-slate-800 dark:text-slate-200">
               list_ideas · get_idea · create_idea · update_idea_machine · analyze_machine_health
             </span>
           </div>
-          <div className="mt-1 text-[10.5px] text-slate-500">
-            提示：从 GitHub Releases 下载 <code className="font-mono">logicforge</code> CLI 并放到{' '}
-            <code className="font-mono">PATH</code>（如 <code className="font-mono">/usr/local/bin/logicforge</code>），或直接填写其绝对路径。
-          </div>
+          <div className="mt-1 text-[10.5px] text-slate-500">{t.mcpPathTip}</div>
         </div>
       </div>
     </div>
