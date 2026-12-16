@@ -21,6 +21,7 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Download,
   Eye,
@@ -28,7 +29,12 @@ import {
   Info,
   LayoutGrid,
   Map as MapIcon,
+  Pause,
+  Play,
   Plus,
+  RotateCcw,
+  Shield,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -38,8 +44,9 @@ import type {
   StateNodeConfig,
   StateNodeType,
   ThemeMode,
+  TransitionTarget,
 } from '../types';
-import { normalizeTransitionList } from '../types';
+import { normalizeActions, normalizeTransitionList } from '../types';
 import {
   buildLayoutedGraph,
   buildRoundedOrthogonalPath,
@@ -51,6 +58,7 @@ import {
   type StudioEdge,
   type StudioNode,
 } from '../lib/layout';
+import type { AvailableEvent, SimLogEntry } from '../lib/simulator';
 import { StateNode } from './StateNode';
 import { TransitionEdge } from './TransitionEdge';
 
@@ -61,8 +69,14 @@ interface CanvasWorkspaceProps {
   theme: ThemeMode;
   machine: StateMachineConfig;
   health: HealthReport | null;
+  isSimulateMode: boolean;
   simActiveState: string | null;
+  simDone: boolean;
   simVisitedStates: Set<string>;
+  simEvents: AvailableEvent[];
+  simLogs: SimLogEntry[];
+  onSimSendEvent: (rawEvent: string, displayLabel?: string) => void;
+  onSimReset: () => void;
   onChangeMachine: (next: StateMachineConfig) => void;
 }
 
@@ -71,12 +85,24 @@ interface PendingConnection {
   target: string;
 }
 
+function classifyEventTone(event: string, kind: 'event' | 'after'): 'normal' | 'error' | 'timeout' {
+  if (/(ERROR|ERR|FAIL|REJECT|ABORT|CANCEL)/i.test(event)) return 'error';
+  if (kind === 'after' || /(TIMEOUT|EXPIRE|DEADLINE)/i.test(event)) return 'timeout';
+  return 'normal';
+}
+
 function CanvasInner({
   theme,
   machine,
   health,
+  isSimulateMode,
   simActiveState,
+  simDone,
   simVisitedStates,
+  simEvents,
+  simLogs,
+  onSimSendEvent,
+  onSimReset,
   onChangeMachine,
 }: CanvasWorkspaceProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>([]);
@@ -90,15 +116,92 @@ function CanvasInner({
   const [pendingConn, setPendingConn] = useState<PendingConnection | null>(null);
   const [newEventName, setNewEventName] = useState('');
   const [newEventGuard, setNewEventGuard] = useState('');
+  const [newEventActions, setNewEventActions] = useState('');
   const [showAddState, setShowAddState] = useState(false);
   const [newStateName, setNewStateName] = useState('');
   const [newStateAsync, setNewStateAsync] = useState(false);
   const [healthDrawerOpen, setHealthDrawerOpen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
+
+  // Node rename + inline transition add state (no-JSON editing!)
+  const [renameDraft, setRenameDraft] = useState('');
+  const [inlineEvent, setInlineEvent] = useState('');
+  const [inlineTarget, setInlineTarget] = useState('');
+  const [inlineGuard, setInlineGuard] = useState('');
+
+  // Auto-play happy path in Simulation Mode
+  const [autoPlaying, setAutoPlaying] = useState(false);
+
   const { fitBounds, setCenter } = useReactFlow();
   const layoutSeqRef = useRef(0);
   const needsFitRef = useRef(true);
   const prevMachineKeyRef = useRef<string>('');
+
+  // Sync rename input whenever selectedStateId changes
+  useEffect(() => {
+    setRenameDraft(selectedStateId ?? '');
+    setInlineEvent('');
+    setInlineGuard('');
+    const otherStates = Object.keys(machine.states).filter((id) => id !== selectedStateId);
+    setInlineTarget(otherStates[0] ?? selectedStateId ?? '');
+  }, [selectedStateId, machine.states]);
+
+  // Stop auto-play if exiting simulate mode or reaching final state
+  useEffect(() => {
+    if (!isSimulateMode || simDone) {
+      setAutoPlaying(false);
+    }
+  }, [isSimulateMode, simDone]);
+
+  // Auto-play driver: steps smoothly along the primary non-error happy path every 950ms
+  useEffect(() => {
+    if (!autoPlaying || !isSimulateMode || simDone) return;
+
+    const timer = setTimeout(() => {
+      const enabled = simEvents.filter((ev) => ev.targets.some((t) => t.guardSatisfied));
+      if (enabled.length === 0) {
+        setAutoPlaying(false);
+        return;
+      }
+
+      // Prefer normal (non-error, non-timeout) event leading to an unvisited state
+      const scoreEvent = (ev: AvailableEvent): number => {
+        const tone = classifyEventTone(ev.event, ev.kind);
+        const branch = ev.targets.find((t) => t.guardSatisfied);
+        const target = branch?.target ?? '';
+        const isSelf = target === simActiveState;
+        const unvisited = target && !simVisitedStates.has(target);
+        let score = 0;
+        if (tone === 'normal') score += 100;
+        else if (tone === 'timeout') score += 20;
+        if (unvisited) score += 50;
+        if (!isSelf) score += 30;
+        if (machine.states[target]?.type === 'final' && tone === 'normal') score += 10;
+        return score;
+      };
+
+      const best = [...enabled].sort((a, b) => scoreEvent(b) - scoreEvent(a))[0];
+      if (!best) {
+        setAutoPlaying(false);
+        return;
+      }
+
+      const rawTrigger = best.kind === 'after' ? `__AFTER_${best.event}` : best.event;
+      const display = best.kind === 'after' ? `⏱ after ${best.event}ms` : best.event;
+      onSimSendEvent(rawTrigger, display);
+    }, 950);
+
+    return () => clearTimeout(timer);
+  }, [
+    autoPlaying,
+    isSimulateMode,
+    simDone,
+    simEvents,
+    simActiveState,
+    simVisitedStates,
+    machine.states,
+    onSimSendEvent,
+  ]);
 
   const fitFullGraph = useCallback(
     (graphNodes: StudioNode[], graphEdges: StudioEdge[], duration = 280) => {
@@ -139,7 +242,7 @@ function CanvasInner({
 
       const padX = 20;
       const padTop = 18;
-      const padBottom = 20;
+      const padBottom = isSimulateMode ? 120 : 20;
       void fitBounds(
         {
           x: minX - padX,
@@ -150,10 +253,10 @@ function CanvasInner({
         { padding: 0.02, duration },
       );
     },
-    [fitBounds, labelDensity],
+    [fitBounds, labelDensity, isSimulateMode],
   );
 
-  // Auto-open health drawer when errors or warnings appear; keep canvas spacious when 100% healthy
+  // Auto-open health drawer when errors or warnings appear
   useEffect(() => {
     if (health && health.issues.length > 0) {
       setHealthDrawerOpen(true);
@@ -197,7 +300,17 @@ function CanvasInner({
         });
       }
     },
-    [machine, health, simActiveState, simVisitedStates, labelDensity, setNodes, setEdges, onChangeMachine, fitFullGraph],
+    [
+      machine,
+      health,
+      simActiveState,
+      simVisitedStates,
+      labelDensity,
+      setNodes,
+      setEdges,
+      onChangeMachine,
+      fitFullGraph,
+    ],
   );
 
   useEffect(() => {
@@ -210,6 +323,14 @@ function CanvasInner({
     }
     void runLayout(layoutDirection, false, false);
   }, [runLayout, layoutDirection, machine.id]);
+
+  // Refit cleanly when toggling simulate mode so the bottom HUD never covers bottom nodes
+  useEffect(() => {
+    if (nodes.length > 0) {
+      const t = setTimeout(() => fitFullGraph(nodes, edges, 240), 60);
+      return () => clearTimeout(t);
+    }
+  }, [isSimulateMode]);
 
   const toggleDirection = () => {
     const nextDir: LayoutDirection = layoutDirection === 'DOWN' ? 'RIGHT' : 'DOWN';
@@ -239,6 +360,7 @@ function CanvasInner({
     setPendingConn({ source: conn.source, target: conn.target });
     setNewEventName('');
     setNewEventGuard('');
+    setNewEventActions('');
   }, []);
 
   const commitConnection = (e: React.FormEvent) => {
@@ -255,12 +377,16 @@ function CanvasInner({
     if (!src) return;
     src.on = src.on ?? {};
 
-    const newTargetObj: { target: string; guard?: string } = {
+    const newTargetObj: TransitionTarget = {
       target: pendingConn.target,
     };
-    if (newEventGuard.trim()) {
-      newTargetObj.guard = newEventGuard.trim();
-    }
+    if (newEventGuard.trim()) newTargetObj.guard = newEventGuard.trim();
+    const acts = newEventActions
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (acts.length === 1) newTargetObj.actions = acts[0];
+    else if (acts.length > 1) newTargetObj.actions = acts;
 
     const existing = src.on[eventKey];
     if (!existing) {
@@ -289,10 +415,10 @@ function CanvasInner({
       meta: { isAsync: newStateAsync },
       on: {},
     };
-    // Clear manual positions so ELK lays out the new node collision-free
     for (const st of Object.values(next.states)) {
       if (st.meta && 'position' in st.meta) delete st.meta.position;
     }
+    needsFitRef.current = true;
     onChangeMachine(next);
     setNewStateName('');
     setNewStateAsync(false);
@@ -306,6 +432,104 @@ function CanvasInner({
     const st = next.states[selectedStateId];
     if (!st) return;
     updater(st);
+    onChangeMachine(next);
+  };
+
+  // Safe cascade rename of a state node (automatically updates initial + all incoming/outgoing targets!)
+  const handleRenameSelectedState = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStateId) return;
+    const clean = renameDraft
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]+/g, '_');
+    if (!clean || clean === selectedStateId || machine.states[clean]) return;
+
+    const next = structuredClone(machine);
+    const rebuiltStates: Record<string, StateNodeConfig> = {};
+    for (const [k, v] of Object.entries(next.states)) {
+      const newKey = k === selectedStateId ? clean : k;
+      const remapMap = (map: Record<string, StateNodeConfig['on'] extends Record<string, infer V> | undefined ? V : never> | undefined) => {
+        if (!map) return;
+        for (const [ev, def] of Object.entries(map)) {
+          const list = normalizeTransitionList(def).map((tr) => ({
+            ...tr,
+            target: tr.target === selectedStateId ? clean : tr.target,
+          }));
+          map[ev] = list.length === 1 ? list[0]! : list;
+        }
+      };
+      remapMap(v.on);
+      remapMap(v.after);
+      rebuiltStates[newKey] = v;
+    }
+    next.states = rebuiltStates;
+    if (next.initial === selectedStateId) {
+      next.initial = clean;
+    }
+    onChangeMachine(next);
+    setSelectedStateId(clean);
+  };
+
+  // Inline add outgoing transition directly inside Node Inspector (no JSON needed!)
+  const handleInlineAddTransition = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedStateId) return;
+    const evKey = inlineEvent
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_]+/g, '_');
+    if (!evKey || !inlineTarget) return;
+
+    const next = structuredClone(machine);
+    const st = next.states[selectedStateId];
+    if (!st) return;
+    st.on = st.on ?? {};
+    const branch: TransitionTarget = { target: inlineTarget };
+    if (inlineGuard.trim()) branch.guard = inlineGuard.trim();
+
+    if (!st.on[evKey]) {
+      st.on[evKey] = branch;
+    } else {
+      st.on[evKey] = [...normalizeTransitionList(st.on[evKey]), branch];
+    }
+    onChangeMachine(next);
+    setInlineEvent('');
+    setInlineGuard('');
+  };
+
+  // Visual edit of any transition branch inside Edge Inspector (no JSON needed!)
+  const updateTransitionItem = (
+    sourceState: string,
+    item: BundledTransitionItem,
+    patch: { target?: string; guard?: string; actionsText?: string },
+  ) => {
+    const next = structuredClone(machine);
+    const src = next.states[sourceState];
+    if (!src) return;
+    const map = item.kind === 'after' ? src.after : src.on;
+    if (!map || !map[item.event]) return;
+
+    const list = normalizeTransitionList(map[item.event]);
+    const targetBranch = list[item.branchIndex];
+    if (!targetBranch) return;
+
+    if (patch.target !== undefined) targetBranch.target = patch.target;
+    if (patch.guard !== undefined) {
+      if (patch.guard.trim()) targetBranch.guard = patch.guard.trim();
+      else delete targetBranch.guard;
+    }
+    if (patch.actionsText !== undefined) {
+      const acts = patch.actionsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (acts.length === 0) delete targetBranch.actions;
+      else if (acts.length === 1) targetBranch.actions = acts[0];
+      else targetBranch.actions = acts;
+    }
+
+    map[item.event] = list.length === 1 ? list[0]! : list;
     onChangeMachine(next);
   };
 
@@ -422,7 +646,7 @@ function CanvasInner({
         const badge = n.data.config.type === 'final' ? 'FINAL' : n.data.config.meta?.isAsync ? 'ASYNC' : '';
         return `<g transform="translate(${n.position.x}, ${n.position.y})">
           <rect width="${NODE_WIDTH}" height="${NODE_HEIGHT}" rx="12" fill="${cardBg}" stroke="${cardStroke}" stroke-width="1.5" />
-          <text x="14" y="28" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="12.5" font-weight="600">${n.id}</text>
+          <text x="14" y="28" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="13" font-weight="600">${n.id}</text>
           ${badge ? `<text x="${NODE_WIDTH - 14}" y="27" text-anchor="end" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="10" font-weight="600">${badge}</text>` : ''}
           <text x="14" y="54" fill="${textMuted}" font-family="system-ui,sans-serif" font-size="11">${desc}</text>
         </g>`;
@@ -451,6 +675,14 @@ function CanvasInner({
   };
 
   const selectedNodeConfig = selectedStateId ? machine.states[selectedStateId] : null;
+  const allStateIds = useMemo(() => Object.keys(machine.states), [machine.states]);
+
+  // Keep selectedEdge synced with live machine data so inline edits immediately reflect
+  const liveSelectedEdge = useMemo(() => {
+    if (!selectedEdge) return null;
+    return edges.find((e) => e.id === selectedEdge.id) ?? null;
+  }, [edges, selectedEdge]);
+
   const issueCounts = useMemo(() => {
     const list = health?.issues ?? [];
     return {
@@ -466,9 +698,9 @@ function CanvasInner({
     );
   };
 
-  // Instant 60fps hover / selection focus isolation (dims unrelated nodes & edges when inspecting)
+  // Instant 60fps hover / selection focus isolation
   const focusStateId = hoveredStateId ?? selectedStateId;
-  const focusEdgeId = hoveredEdgeId ?? selectedEdge?.id ?? null;
+  const focusEdgeId = hoveredEdgeId ?? liveSelectedEdge?.id ?? null;
 
   const displayEdges = useMemo(() => {
     const hasFocus = Boolean(focusStateId || focusEdgeId);
@@ -518,9 +750,35 @@ function CanvasInner({
   }, [nodes, edges, focusStateId, focusEdgeId]);
 
   const handleEdgeClick: EdgeMouseHandler<StudioEdge> = (_e, edge) => {
+    // In Simulation Mode, clicking an outgoing edge from the active state directly fires that transition!
+    if (isSimulateMode && simActiveState && edge.source === simActiveState && edge.data) {
+      const firstItem = edge.data.items[0];
+      if (firstItem) {
+        const rawTrigger =
+          firstItem.kind === 'after' ? `__AFTER_${firstItem.event}` : firstItem.event;
+        const display =
+          firstItem.kind === 'after' ? `⏱ after ${firstItem.event}ms` : firstItem.event;
+        onSimSendEvent(rawTrigger, display);
+        return;
+      }
+    }
     setSelectedEdge(edge);
     setSelectedStateId(null);
   };
+
+  // Simulation breadcrumb trail (oldest -> current)
+  const simTrail = useMemo(() => {
+    const ordered = [...simLogs].reverse();
+    const trail = [machine.initial];
+    for (const log of ordered) {
+      if (trail[trail.length - 1] !== log.to) {
+        trail.push(log.to);
+      }
+    }
+    return trail.slice(-6);
+  }, [simLogs, machine.initial]);
+
+  const activeSimNodeDesc = simActiveState ? machine.states[simActiveState]?.description : undefined;
 
   return (
     <div className="relative flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
@@ -631,7 +889,7 @@ function CanvasInner({
       {showAddState && (
         <form
           onSubmit={handleAddState}
-          className="absolute left-3.5 top-16 z-30 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+          className="absolute left-3.5 top-14 z-30 w-72 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -675,7 +933,7 @@ function CanvasInner({
       {pendingConn && (
         <form
           onSubmit={commitConnection}
-          className="absolute left-1/2 top-20 z-30 w-80 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          className="absolute left-1/2 top-16 z-30 w-80 -translate-x-1/2 rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
         >
           <div className="mb-2 flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -709,6 +967,13 @@ function CanvasInner({
               placeholder="可选 Guard 守卫，如 canRetry"
               className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
+            <input
+              type="text"
+              value={newEventActions}
+              onChange={(e) => setNewEventActions(e.target.value)}
+              placeholder="可选 Actions（逗号分隔），如 logStart, notify"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
           </div>
           <div className="mt-3 flex justify-end gap-2">
             <button
@@ -728,12 +993,12 @@ function CanvasInner({
         </form>
       )}
 
-      {/* Selected Node Quick Inspector */}
+      {/* Full No-JSON Visual Node Inspector */}
       {selectedStateId && selectedNodeConfig && (
-        <div className="absolute right-3.5 top-16 z-20 w-72 rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="absolute right-3 top-14 z-30 max-h-[75%] w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white/98 p-3.5 shadow-2xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/98">
           <div className="flex items-center justify-between">
-            <span className="font-mono text-xs font-semibold text-cyan-600 dark:text-cyan-400">
-              {selectedStateId}
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              可视化编辑状态（无需手写 JSON）
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -754,7 +1019,24 @@ function CanvasInner({
             </div>
           </div>
 
-          <div className="mt-2.5 space-y-2.5 text-xs">
+          {/* Safe Cascade Rename */}
+          <form onSubmit={handleRenameSelectedState} className="mt-2 flex gap-1.5">
+            <input
+              type="text"
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs font-semibold text-cyan-700 outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950 dark:text-cyan-400"
+            />
+            <button
+              type="submit"
+              disabled={!renameDraft.trim() || renameDraft.trim().toUpperCase() === selectedStateId}
+              className="rounded-md bg-slate-900 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-35 dark:bg-cyan-500 dark:text-slate-950"
+            >
+              改名
+            </button>
+          </form>
+
+          <div className="mt-3 space-y-2.5 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500 dark:text-slate-400">节点类型</span>
               <select
@@ -766,8 +1048,8 @@ function CanvasInner({
                 }
                 className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
               >
-                <option value="atomic">atomic</option>
-                <option value="final">final</option>
+                <option value="atomic">atomic（普通态）</option>
+                <option value="final">final（终态）</option>
                 <option value="compound">compound</option>
                 <option value="parallel">parallel</option>
               </select>
@@ -801,7 +1083,7 @@ function CanvasInner({
             </label>
 
             <div>
-              <span className="mb-1 block text-slate-500 dark:text-slate-400">状态描述</span>
+              <span className="mb-1 block text-slate-500 dark:text-slate-400">业务含义描述</span>
               <textarea
                 rows={2}
                 value={selectedNodeConfig.description ?? ''}
@@ -813,17 +1095,66 @@ function CanvasInner({
                 className="w-full resize-none rounded-md border border-slate-200 bg-slate-50 p-2 text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
               />
             </div>
+
+            {/* Inline Quick-Add Outgoing Transition */}
+            {selectedNodeConfig.type !== 'final' && (
+              <div className="border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                <div className="mb-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                  + 添加出边事件（或直接拖拽连线）
+                </div>
+                <form onSubmit={handleInlineAddTransition} className="space-y-1.5">
+                  <input
+                    type="text"
+                    value={inlineEvent}
+                    onChange={(e) => setInlineEvent(e.target.value)}
+                    placeholder="事件名，如 SUBMIT / TIMEOUT"
+                    className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <div className="flex gap-1.5">
+                    <select
+                      value={inlineTarget}
+                      onChange={(e) => setInlineTarget(e.target.value)}
+                      className="min-w-0 flex-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      {allStateIds.map((sid) => (
+                        <option key={sid} value={sid}>
+                          → {sid}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={inlineGuard}
+                      onChange={(e) => setInlineGuard(e.target.value)}
+                      placeholder="Guard(可选)"
+                      className="w-24 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="w-full rounded-md bg-cyan-600 py-1 text-[11px] font-semibold text-white hover:bg-cyan-500"
+                  >
+                    添加转移分支
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Selected Bundled Edge Inspector */}
-      {selectedEdge?.data && (
-        <div className="absolute right-3.5 top-16 z-20 w-80 rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+      {/* Full No-JSON Visual Edge Inspector */}
+      {liveSelectedEdge?.data && (
+        <div className="absolute right-3 top-14 z-30 max-h-[75%] w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white/98 p-3.5 shadow-2xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/98">
           <div className="flex items-center justify-between">
-            <span className="font-mono text-xs font-semibold text-cyan-600 dark:text-cyan-400">
-              {selectedEdge.data.sourceState} → {selectedEdge.data.targetState}
-            </span>
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                可视化编辑连线转移
+              </div>
+              <div className="font-mono text-xs font-semibold text-cyan-600 dark:text-cyan-400">
+                {liveSelectedEdge.data.sourceState} → {liveSelectedEdge.data.targetState}
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => setSelectedEdge(null)}
@@ -832,35 +1163,74 @@ function CanvasInner({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="mt-2.5 space-y-2">
-            {selectedEdge.data.items.map((item, idx) => (
+          <div className="mt-3 space-y-2.5">
+            {liveSelectedEdge.data.items.map((item, idx) => (
               <div
                 key={`${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
-                className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-950"
+                className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-800 dark:text-slate-100">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
                     {item.kind === 'after' ? `⏱ after ${item.event}ms` : item.event}
-                  </div>
-                  {item.guard && (
-                    <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
-                      guard: {item.guard}
-                    </div>
-                  )}
-                  {item.actions.length > 0 && (
-                    <div className="mt-0.5 text-[10px] text-indigo-600 dark:text-indigo-400">
-                      actions: {item.actions.join(', ')}
-                    </div>
-                  )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => deleteTransitionItem(liveSelectedEdge.data!.sourceState, item)}
+                    title="删除此转移分支"
+                    className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => deleteTransitionItem(selectedEdge.data!.sourceState, item)}
-                  title="删除此转移分支"
-                  className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="w-12 shrink-0 text-[10.5px] text-slate-400">目标态</span>
+                  <select
+                    value={liveSelectedEdge.data!.targetState}
+                    onChange={(e) =>
+                      updateTransitionItem(liveSelectedEdge.data!.sourceState, item, {
+                        target: e.target.value,
+                      })
+                    }
+                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    {allStateIds.map((sid) => (
+                      <option key={sid} value={sid}>
+                        {sid}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="w-12 shrink-0 text-[10.5px] text-slate-400">Guard</span>
+                  <input
+                    type="text"
+                    value={item.guard ?? ''}
+                    onChange={(e) =>
+                      updateTransitionItem(liveSelectedEdge.data!.sourceState, item, {
+                        guard: e.target.value,
+                      })
+                    }
+                    placeholder="守卫条件名（可选）"
+                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="w-12 shrink-0 text-[10.5px] text-slate-400">Actions</span>
+                  <input
+                    type="text"
+                    value={item.actions.join(', ')}
+                    onChange={(e) =>
+                      updateTransitionItem(liveSelectedEdge.data!.sourceState, item, {
+                        actionsText: e.target.value,
+                      })
+                    }
+                    placeholder="逗号分隔动作名（可选）"
+                    className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-900"
+                  />
+                </div>
               </div>
             ))}
           </div>
@@ -868,7 +1238,7 @@ function CanvasInner({
       )}
 
       {/* React Flow Interactive Graph */}
-      <div className="flex-1">
+      <div className="relative flex-1">
         <ReactFlow
           nodes={displayNodes}
           edges={displayEdges}
@@ -917,6 +1287,146 @@ function CanvasInner({
             />
           )}
         </ReactFlow>
+
+        {/* Prominent On-Canvas Interactive Simulation Guided HUD */}
+        {isSimulateMode && simActiveState && (
+          <div className="pointer-events-none absolute inset-x-4 bottom-3 z-20 flex justify-center">
+            <div className="pointer-events-auto w-full max-w-2xl rounded-2xl border border-emerald-500/45 bg-white/96 p-3 shadow-2xl backdrop-blur-md dark:bg-slate-900/96">
+              {/* Top line: Current state + Breadcrumb trail + Auto-play / Reset */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-2.5 py-1 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+                    当前：{simActiveState}
+                  </span>
+                  {activeSimNodeDesc && (
+                    <span className="truncate text-xs text-slate-600 dark:text-slate-300">
+                      {activeSimNodeDesc}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!simDone && (
+                    <button
+                      type="button"
+                      onClick={() => setAutoPlaying((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                        autoPlaying
+                          ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                          : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      }`}
+                    >
+                      {autoPlaying ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5" />
+                          暂停演示
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          一键演示主流程
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoPlaying(false);
+                      onSimReset();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    重来
+                  </button>
+                </div>
+              </div>
+
+              {/* Breadcrumb path */}
+              <div className="mt-2 flex flex-wrap items-center gap-1 text-[10.5px] text-slate-400">
+                <span className="mr-1 font-medium">已走路径：</span>
+                {simTrail.map((st, idx) => (
+                  <span key={`${st}-${idx}`} className="inline-flex items-center gap-1">
+                    {idx > 0 && <ChevronRight className="h-3 w-3 opacity-50" />}
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono ${
+                        idx === simTrail.length - 1
+                          ? 'bg-emerald-500/15 font-semibold text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      }`}
+                    >
+                      {st}
+                    </span>
+                  </span>
+                ))}
+              </div>
+
+              {/* Next Actionable Event Buttons */}
+              <div className="mt-2.5 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
+                {simDone ? (
+                  <div className="flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-300">
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <CheckCircle2 className="h-4 w-4" />
+                      已到达终态「{simActiveState}」，本轮闭环推演完成！
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      可在右侧切换 Guard 开关，点击“重来”体验异常/重试分支
+                    </span>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="font-medium">
+                        下一步可触发事件（点击下方按钮，或直接点击画布上的绿色高亮连线）：
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {simEvents.map((ev) => {
+                        const activeBranch = ev.targets.find((t) => t.guardSatisfied);
+                        const blocked = !activeBranch;
+                        const tone = classifyEventTone(ev.event, ev.kind);
+                        const rawTrigger =
+                          ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
+                        const display =
+                          ev.kind === 'after' ? `⏱ after ${ev.event}ms` : ev.event;
+
+                        const btnTone = blocked
+                          ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                          : tone === 'error'
+                            ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300'
+                            : tone === 'timeout'
+                              ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-amber-500/20 dark:text-amber-300'
+                              : 'border-emerald-500/50 bg-emerald-600 text-white shadow-xs hover:bg-emerald-500';
+
+                        return (
+                          <button
+                            key={`${ev.kind}-${ev.event}`}
+                            type="button"
+                            disabled={blocked}
+                            onClick={() => {
+                              setAutoPlaying(false);
+                              onSimSendEvent(rawTrigger, display);
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
+                          >
+                            <Play className="h-3 w-3 fill-current opacity-85" />
+                            <span>{display}</span>
+                            <span className="text-[10.5px] font-normal opacity-85">
+                              {activeBranch ? `→ ${activeBranch.target}` : '(Guard 拦截)'}
+                            </span>
+                            {blocked && <Shield className="h-3 w-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Collapsible Bottom Static Topology Health Drawer */}

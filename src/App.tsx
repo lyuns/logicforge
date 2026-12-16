@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  Check,
   Coffee,
+  Copy,
   Download,
   ExternalLink,
   GitBranch,
@@ -29,6 +31,7 @@ import type {
   WorkspaceInfo,
 } from './types';
 import { envAdapter } from './lib/environment';
+import { computeMachineDiff, formatClaudeFeedbackMarkdown } from './lib/diff';
 import { XStateSandbox, type AvailableEvent, type SimLogEntry } from './lib/simulator';
 import type { PresetTemplate } from './lib/templates';
 import { Sidebar } from './components/Sidebar';
@@ -95,6 +98,7 @@ export function App() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [mcpPulse, setMcpPulse] = useState(false);
+  const [copiedAiSync, setCopiedAiSync] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeDoc?.id ?? null;
@@ -427,6 +431,25 @@ export function App() {
 
   const isSimulateMode = rightTab === 'simulate';
 
+  const liveDiffCount = useMemo(() => {
+    if (!baselineMachine || !draftMachine) return 0;
+    return computeMachineDiff(baselineMachine, draftMachine).length;
+  }, [baselineMachine, draftMachine]);
+
+  const handleCopyDiffForAI = useCallback(async () => {
+    if (!activeDoc || !baselineMachine || !draftMachine) return;
+    const md = formatClaudeFeedbackMarkdown(activeDoc, baselineMachine, draftMachine);
+    await navigator.clipboard.writeText(md);
+    setCopiedAiSync(true);
+    setTimeout(() => setCopiedAiSync(false), 2000);
+    showToast(
+      envAdapter.mode === 'tauri'
+        ? '已复制 Diff 与最终 JSON；保存后本机 Codex/Claude 也可通过 MCP 直接读取'
+        : '已复制修改 Diff 与最终 JSON，直接粘贴给 Codex / Claude 即可同步',
+      'success',
+    );
+  }, [activeDoc, baselineMachine, draftMachine, showToast]);
+
   return (
     <div className="flex h-full w-full flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Navigation & Command Bar */}
@@ -532,14 +555,14 @@ export function App() {
                 type="button"
                 onClick={() => setRightTab('simulate')}
                 title="切换沙盒仿真模式 (Cmd/Ctrl+Shift+M)"
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                   isSimulateMode
                     ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+                    : 'text-emerald-700 hover:bg-emerald-500/12 dark:text-emerald-400 dark:hover:bg-emerald-500/15'
                 }`}
               >
-                <Play className="h-3 w-3" />
-                仿真
+                <Play className="h-3 w-3 fill-current" />
+                仿真推演
               </button>
             </div>
 
@@ -567,7 +590,7 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleSave()}
-              title="保存更改 (Cmd/Ctrl+S)"
+              title="保存更改并自动归档快照 (Cmd/Ctrl+S)"
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 dirty
                   ? 'bg-cyan-600 text-white hover:bg-cyan-500'
@@ -577,6 +600,29 @@ export function App() {
               <Save className="h-3.5 w-3.5" />
               保存
               {dirty && <span className="h-1.5 w-1.5 rounded-full bg-amber-300" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyDiffForAI()}
+              title="一键复制当前修改 Diff 与最终 JSON，直接粘贴给 Codex / Claude"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                liveDiffCount > 0
+                  ? 'border-violet-500/45 bg-violet-500/12 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              {copiedAiSync ? (
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 text-violet-500" />
+              )}
+              <span className="hidden md:inline">同步给 AI</span>
+              {liveDiffCount > 0 && (
+                <span className="rounded-full bg-violet-500/20 px-1.5 font-mono text-[10px] font-semibold">
+                  {liveDiffCount}
+                </span>
+              )}
             </button>
           </div>
         )}
@@ -715,8 +761,14 @@ export function App() {
                 theme={theme}
                 machine={draftMachine}
                 health={health}
+                isSimulateMode={isSimulateMode}
                 simActiveState={isSimulateMode ? simState : null}
+                simDone={simDone}
                 simVisitedStates={isSimulateMode ? simVisited : new Set()}
+                simEvents={simEvents}
+                simLogs={simLogs}
+                onSimSendEvent={handleSimSendEvent}
+                onSimReset={handleSimReset}
                 onChangeMachine={handleMachineEdit}
               />
 
