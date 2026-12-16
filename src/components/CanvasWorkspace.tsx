@@ -23,6 +23,7 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Eye,
   GitBranch,
   Info,
   LayoutGrid,
@@ -45,6 +46,7 @@ import {
   NODE_HEIGHT,
   NODE_WIDTH,
   type BundledTransitionItem,
+  type LabelDensity,
   type LayoutDirection,
   type StudioEdge,
   type StudioNode,
@@ -80,6 +82,9 @@ function CanvasInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>([]);
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('DOWN');
+  const [labelDensity, setLabelDensity] = useState<LabelDensity>('full');
+  const [hoveredStateId, setHoveredStateId] = useState<string | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<StudioEdge | null>(null);
   const [pendingConn, setPendingConn] = useState<PendingConnection | null>(null);
@@ -165,6 +170,7 @@ function CanvasInner({
         simActiveState,
         simVisitedStates,
         layoutDirection: direction,
+        labelDensity,
         forceElkLayout: forceElk,
       });
       if (seq !== layoutSeqRef.current) return;
@@ -187,7 +193,7 @@ function CanvasInner({
         });
       }
     },
-    [machine, health, simActiveState, simVisitedStates, setNodes, setEdges, onChangeMachine, fitFullGraph],
+    [machine, health, simActiveState, simVisitedStates, labelDensity, setNodes, setEdges, onChangeMachine, fitFullGraph],
   );
 
   const prevMachineKeyRef = useRef<string>('');
@@ -451,6 +457,63 @@ function CanvasInner({
     };
   }, [health]);
 
+  const cycleLabelDensity = () => {
+    setLabelDensity((curr) =>
+      curr === 'full' ? 'compact' : curr === 'compact' ? 'focus' : 'full',
+    );
+  };
+
+  // Instant 60fps hover / selection focus isolation (dims unrelated nodes & edges when inspecting)
+  const focusStateId = hoveredStateId ?? selectedStateId;
+  const focusEdgeId = hoveredEdgeId ?? selectedEdge?.id ?? null;
+
+  const displayEdges = useMemo(() => {
+    const hasFocus = Boolean(focusStateId || focusEdgeId);
+    return edges.map((e) => {
+      const isConnected = focusEdgeId
+        ? e.id === focusEdgeId
+        : focusStateId
+          ? e.source === focusStateId || e.target === focusStateId
+          : false;
+      return {
+        ...e,
+        data: {
+          ...e.data!,
+          labelDensity,
+          isHighlighted: hasFocus && isConnected,
+          isDimmed: hasFocus && !isConnected,
+        },
+      };
+    });
+  }, [edges, focusStateId, focusEdgeId, labelDensity]);
+
+  const displayNodes = useMemo(() => {
+    const hasFocus = Boolean(focusStateId || focusEdgeId);
+    if (!hasFocus) return nodes;
+    const activeSet = new Set<string>();
+    if (focusStateId) {
+      activeSet.add(focusStateId);
+      for (const e of edges) {
+        if (e.source === focusStateId) activeSet.add(e.target);
+        if (e.target === focusStateId) activeSet.add(e.source);
+      }
+    }
+    if (focusEdgeId) {
+      const edge = edges.find((e) => e.id === focusEdgeId);
+      if (edge) {
+        activeSet.add(edge.source);
+        activeSet.add(edge.target);
+      }
+    }
+    return nodes.map((n) => ({
+      ...n,
+      data: {
+        ...n.data,
+        isDimmed: !activeSet.has(n.id),
+      },
+    }));
+  }, [nodes, edges, focusStateId, focusEdgeId]);
+
   const handleEdgeClick: EdgeMouseHandler<StudioEdge> = (_e, edge) => {
     setSelectedEdge(edge);
     setSelectedStateId(null);
@@ -499,6 +562,16 @@ function CanvasInner({
                 横向
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={cycleLabelDensity}
+            title="切换连线标签密度：完整（含Guard）/ 精简（仅事件名）/ 聚焦（悬停展开）"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <Eye className="h-3.5 w-3.5 text-violet-500" />
+            {labelDensity === 'full' ? '完整标签' : labelDensity === 'compact' ? '精简标签' : '聚焦标签'}
           </button>
 
           <button
@@ -794,14 +867,18 @@ function CanvasInner({
       {/* React Flow Interactive Graph */}
       <div className="flex-1">
         <ReactFlow
-          nodes={nodes}
-          edges={edges}
+          nodes={displayNodes}
+          edges={displayEdges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeDragStop={handleNodeDragStop}
           onConnect={handleConnect}
+          onNodeMouseEnter={(_e, node) => setHoveredStateId(node.id)}
+          onNodeMouseLeave={() => setHoveredStateId(null)}
+          onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
+          onEdgeMouseLeave={() => setHoveredEdgeId(null)}
           onNodeClick={(_e, node) => {
             setSelectedStateId(node.id);
             setSelectedEdge(null);

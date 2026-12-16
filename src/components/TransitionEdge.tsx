@@ -69,6 +69,9 @@ export const TransitionEdge = memo(function TransitionEdge({
   const layoutDirection = data?.layoutDirection ?? 'DOWN';
   const elkPoints = data?.elkPoints;
   const elkLabelPos = data?.elkLabelPos;
+  const labelDensity = data?.labelDensity ?? 'full';
+  const isHighlighted = Boolean(data?.isHighlighted);
+  const isDimmed = Boolean(data?.isDimmed);
 
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
@@ -124,6 +127,10 @@ export const TransitionEdge = memo(function TransitionEdge({
     }
   }
 
+  const showLabel =
+    items.length > 0 &&
+    (labelDensity !== 'focus' || selected || isHighlighted || isSimActiveSource);
+
   return (
     <>
       <BaseEdge
@@ -132,22 +139,25 @@ export const TransitionEdge = memo(function TransitionEdge({
         markerEnd={markerEnd}
         style={{
           stroke,
-          strokeWidth: selected ? 2.8 : isSimActiveSource ? 2.4 : 1.75,
-          opacity: selected || isSimActiveSource ? 1 : 0.85,
+          strokeWidth: selected || isHighlighted ? 2.8 : isSimActiveSource ? 2.4 : 1.75,
+          opacity: isDimmed ? 0.16 : selected || isHighlighted || isSimActiveSource ? 1 : 0.85,
+          transition: 'opacity 150ms ease, stroke-width 150ms ease',
         }}
       />
-      {items.length > 0 && (
+      {showLabel && (
         <EdgeLabelRenderer>
           <div
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${Math.round(labelX)}px, ${Math.round(labelY)}px)`,
               pointerEvents: 'all',
+              opacity: isDimmed ? 0.14 : 1,
+              transition: 'opacity 150ms ease',
             }}
             title={items.map((i) => i.label).join('\n')}
             className={`nodrag nopan max-w-[232px] cursor-pointer rounded-lg border px-2 py-1 shadow-sm backdrop-blur-sm transition-colors ${
-              selected
-                ? 'z-30 border-cyan-500 bg-cyan-50/98 text-cyan-900 dark:bg-cyan-950/98 dark:text-cyan-100'
+              selected || isHighlighted
+                ? 'z-40 border-cyan-500 bg-cyan-50/98 text-cyan-900 dark:bg-cyan-950/98 dark:text-cyan-100'
                 : isSimActiveSource
                   ? 'z-20 border-emerald-500/60 bg-emerald-50/95 text-emerald-900 dark:bg-emerald-950/95 dark:text-emerald-100'
                   : 'z-10 border-slate-200/95 bg-white/95 text-slate-700 hover:border-cyan-400 dark:border-slate-700/90 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-cyan-500/70'
@@ -161,6 +171,8 @@ export const TransitionEdge = memo(function TransitionEdge({
                     : item.tone === 'timeout'
                       ? 'bg-amber-500'
                       : 'bg-sky-500';
+                const showGuardText =
+                  Boolean(item.guard) && (labelDensity === 'full' || selected || isHighlighted);
                 return (
                   <div
                     key={`${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
@@ -170,9 +182,17 @@ export const TransitionEdge = memo(function TransitionEdge({
                     <span className="truncate font-semibold">
                       {item.kind === 'after' ? `⏱ ${item.event}ms` : item.event}
                     </span>
-                    {item.guard && (
+                    {showGuardText && (
                       <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-700 dark:text-amber-300">
                         {item.guard}
+                      </span>
+                    )}
+                    {!showGuardText && item.guard && (
+                      <span
+                        title={`guard: ${item.guard}`}
+                        className="shrink-0 rounded bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-600 dark:text-amber-400"
+                      >
+                        G
                       </span>
                     )}
                   </div>

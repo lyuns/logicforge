@@ -1,6 +1,6 @@
 export const BRAND = {
   name: 'LogicForge',
-  version: '0.1.0',
+  version: '0.1.1',
   tagline: 'Forge AI-generated ideas into deterministic state machines.',
   license: 'Apache-2.0',
   githubRepoUrl: 'https://github.com/lyuns/logicforge',

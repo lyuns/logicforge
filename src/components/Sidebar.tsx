@@ -265,7 +265,7 @@ export function Sidebar({
           <textarea
             value={rawIdea}
             onChange={(e) => onChangeRawIdea(e.target.value)}
-            placeholder="记录你的原始架构思路、业务约束或边界条件（供自己回顾及 Claude MCP 读取）..."
+            placeholder="记录你的原始架构思路、业务约束或边界条件（供自己回顾及 Codex / Claude 等 MCP 读取）..."
             className="flex-1 resize-none bg-transparent p-3 text-xs leading-relaxed text-slate-700 placeholder-slate-400 outline-none dark:text-slate-300 dark:placeholder-slate-600"
           />
         </div>

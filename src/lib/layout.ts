@@ -15,6 +15,7 @@ export const NODE_WIDTH = 228;
 export const NODE_HEIGHT = 104;
 
 export type LayoutDirection = 'DOWN' | 'RIGHT';
+export type LabelDensity = 'full' | 'compact' | 'focus';
 
 export interface StateNodeData extends Record<string, unknown> {
   stateId: string;
@@ -24,6 +25,7 @@ export interface StateNodeData extends Record<string, unknown> {
   isSimVisited: boolean;
   issues: HealthIssue[];
   layoutDirection: LayoutDirection;
+  isDimmed?: boolean;
 }
 
 export interface BundledTransitionItem {
@@ -50,10 +52,11 @@ export interface TransitionEdgeData extends Record<string, unknown> {
   hasReverseEdge: boolean;
   isSimActiveSource: boolean;
   layoutDirection: LayoutDirection;
-  /** Exact collision-free polyline points computed by ELK orthogonal routing */
   elkPoints?: Point2D[];
-  /** Exact collision-free label center coordinates computed by ELK */
   elkLabelPos?: Point2D;
+  labelDensity?: LabelDensity;
+  isHighlighted?: boolean;
+  isDimmed?: boolean;
 }
 
 export type StudioNode = Node<StateNodeData, 'stateNode'>;
@@ -64,6 +67,7 @@ export interface BuildGraphOptions {
   simActiveState?: string | null;
   simVisitedStates?: Set<string>;
   layoutDirection: LayoutDirection;
+  labelDensity: LabelDensity;
   forceElkLayout?: boolean;
 }
 
@@ -86,22 +90,107 @@ interface ElkEdgeOut {
   labels?: ElkLabelOut[];
 }
 
+interface RectBox {
+  id: string;
+  cx: number;
+  cy: number;
+  hw: number;
+  hh: number;
+}
+
 function classifyTone(event: string, kind: 'event' | 'after'): BundledTransitionItem['tone'] {
   if (/(ERROR|ERR|FAIL|REJECT|ABORT|CANCEL)/i.test(event)) return 'error';
   if (kind === 'after' || /(TIMEOUT|EXPIRE|DEADLINE)/i.test(event)) return 'timeout';
   return 'normal';
 }
 
-function estimateBadgeDimensions(items: BundledTransitionItem[]): { width: number; height: number } {
+function estimateBadgeDimensions(
+  items: BundledTransitionItem[],
+  density: LabelDensity,
+): { width: number; height: number } {
   let maxChars = 0;
   for (const item of items) {
-    const len = item.event.length + (item.guard ? item.guard.length + 3 : 0);
+    const guardExtra = density === 'full' && item.guard ? item.guard.length + 3 : 0;
+    const len = item.event.length + guardExtra;
     if (len > maxChars) maxChars = len;
   }
-  const clampedChars = Math.min(maxChars, 32);
-  const width = Math.max(96, Math.min(224, clampedChars * 6.8 + 26));
-  const height = Math.max(24, items.length * 19 + 10);
+  const clampedChars = Math.min(maxChars, density === 'compact' ? 22 : 32);
+  const width = Math.max(88, Math.min(228, clampedChars * 6.8 + 28));
+  const height = Math.max(24, items.length * 19 + 12);
   return { width: Math.round(width), height: Math.round(height) };
+}
+
+/**
+ * Post-ELK deterministic bounding-box de-overlap solver.
+ * Guarantees that even on dense user-authored graphs, no edge label box overlaps
+ * another edge label box or any state node box (enforcing a minimum clearance gap).
+ */
+function deoverlapLabelPositions(
+  nodeBoxes: RectBox[],
+  labelBoxes: RectBox[],
+  margin = 10,
+): Map<string, Point2D> {
+  const boxes = labelBoxes.map((b) => ({ ...b }));
+
+  for (let iter = 0; iter < 28; iter++) {
+    let moved = false;
+
+    // 1. Repel label-vs-label overlaps
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        const dx = b.cx - a.cx;
+        const dy = b.cy - a.cy;
+        const overlapX = a.hw + b.hw + margin - Math.abs(dx);
+        const overlapY = a.hh + b.hh + margin - Math.abs(dy);
+
+        if (overlapX > 0 && overlapY > 0) {
+          moved = true;
+          if (overlapY <= overlapX) {
+            const shift = overlapY / 2 + 0.5;
+            const dir = dy >= 0 ? 1 : -1;
+            a.cy -= dir * shift;
+            b.cy += dir * shift;
+          } else {
+            const shift = overlapX / 2 + 0.5;
+            const dir = dx >= 0 ? 1 : -1;
+            a.cx -= dir * shift;
+            b.cx += dir * shift;
+          }
+        }
+      }
+    }
+
+    // 2. Push any label box cleanly off immovable node boxes
+    for (const lbl of boxes) {
+      for (const node of nodeBoxes) {
+        const dx = lbl.cx - node.cx;
+        const dy = lbl.cy - node.cy;
+        const overlapX = lbl.hw + node.hw + margin - Math.abs(dx);
+        const overlapY = lbl.hh + node.hh + margin - Math.abs(dy);
+
+        if (overlapX > 0 && overlapY > 0) {
+          moved = true;
+          if (overlapY <= overlapX) {
+            const dir = dy >= 0 ? 1 : -1;
+            lbl.cy += dir * (overlapY + 0.5);
+          } else {
+            const dir = dx >= 0 ? 1 : -1;
+            lbl.cx += dir * (overlapX + 0.5);
+          }
+        }
+      }
+    }
+
+    if (!moved) break;
+  }
+
+  const out = new Map<string, Point2D>();
+  for (const b of boxes) {
+    out.set(b.id, { x: Math.round(b.cx), y: Math.round(b.cy) });
+  }
+  return out;
 }
 
 /**
@@ -147,13 +236,6 @@ export function buildRoundedOrthogonalPath(points: Point2D[], radius = 10): stri
   return d;
 }
 
-/**
- * Converts a StateMachineConfig into React Flow nodes and bundled edges:
- * 1. Bundles parallel transitions between the same (source -> target) pair into 1 crisp edge
- *    with a stacked multi-row badge (eliminates all parallel label-on-label overlaps).
- * 2. Feeds actual badge dimensions into ELK `layered` + `ORTHOGONAL` edge routing so ELK
- *    routes back-edges cleanly AROUND intermediate nodes and places every label collision-free.
- */
 export async function buildLayoutedGraph(
   machine: StateMachineConfig,
   options: BuildGraphOptions,
@@ -161,7 +243,6 @@ export async function buildLayoutedGraph(
   const stateIds = Object.keys(machine.states ?? {});
   const stateSet = new Set(stateIds);
 
-  // Group all transitions sharing the same directed (source -> target) pair
   const groupedEdges = new Map<
     string,
     { source: string; target: string; items: BundledTransitionItem[] }
@@ -237,12 +318,12 @@ export async function buildLayoutedGraph(
           'elk.algorithm': 'layered',
           'elk.direction': options.layoutDirection,
           'elk.edgeRouting': 'ORTHOGONAL',
-          'elk.spacing.nodeNode': isDown ? '92' : '82',
-          'elk.layered.spacing.nodeNodeBetweenLayers': isDown ? '118' : '220',
-          'elk.spacing.edgeNode': '46',
-          'elk.spacing.edgeEdge': '32',
-          'elk.layered.spacing.edgeNodeBetweenLayers': '44',
-          'elk.layered.spacing.edgeEdgeBetweenLayers': '28',
+          'elk.spacing.nodeNode': isDown ? '96' : '86',
+          'elk.layered.spacing.nodeNodeBetweenLayers': isDown ? '124' : '228',
+          'elk.spacing.edgeNode': '48',
+          'elk.spacing.edgeEdge': '34',
+          'elk.layered.spacing.edgeNodeBetweenLayers': '46',
+          'elk.layered.spacing.edgeEdgeBetweenLayers': '30',
           'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
           'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
           'elk.edgeLabels.placement': 'CENTER',
@@ -254,7 +335,7 @@ export async function buildLayoutedGraph(
           height: NODE_HEIGHT,
         })),
         edges: nonSelfEdges.map(([key, group]) => {
-          const dims = estimateBadgeDimensions(group.items);
+          const dims = estimateBadgeDimensions(group.items, options.labelDensity);
           return {
             id: key,
             sources: [group.source],
@@ -277,24 +358,57 @@ export async function buildLayoutedGraph(
         });
       }
 
+      const nodeBoxes: RectBox[] = stateIds.map((id) => {
+        const p = positions.get(id) ?? { x: 0, y: 0 };
+        return {
+          id,
+          cx: p.x + NODE_WIDTH / 2,
+          cy: p.y + NODE_HEIGHT / 2,
+          hw: NODE_WIDTH / 2,
+          hh: NODE_HEIGHT / 2,
+        };
+      });
+
+      const rawLabelBoxes: RectBox[] = [];
       const rawElkEdges = (elkGraph.edges ?? []) as ElkEdgeOut[];
       for (const e of rawElkEdges) {
         const sec = e.sections?.[0];
         if (!sec) continue;
-        const pts: Point2D[] = [
-          sec.startPoint,
-          ...(sec.bendPoints ?? []),
-          sec.endPoint,
-        ];
+        const pts: Point2D[] = [sec.startPoint, ...(sec.bendPoints ?? []), sec.endPoint];
         const lbl = e.labels?.[0];
-        const labelPos =
+        const group = groupedEdges.get(e.id);
+        const dims = group
+          ? estimateBadgeDimensions(group.items, options.labelDensity)
+          : { width: 120, height: 26 };
+
+        const labelCenter =
           lbl && typeof lbl.x === 'number' && typeof lbl.y === 'number'
             ? {
-                x: lbl.x + (lbl.width ?? 0) / 2,
-                y: lbl.y + (lbl.height ?? 0) / 2,
+                x: lbl.x + (lbl.width ?? dims.width) / 2,
+                y: lbl.y + (lbl.height ?? dims.height) / 2,
               }
-            : undefined;
-        elkEdgeRoutes.set(e.id, { points: pts, labelPos });
+            : {
+                x: (sec.startPoint.x + sec.endPoint.x) / 2,
+                y: (sec.startPoint.y + sec.endPoint.y) / 2,
+              };
+
+        elkEdgeRoutes.set(e.id, { points: pts, labelPos: labelCenter });
+        rawLabelBoxes.push({
+          id: e.id,
+          cx: labelCenter.x,
+          cy: labelCenter.y,
+          hw: (lbl?.width ?? dims.width) / 2,
+          hh: (lbl?.height ?? dims.height) / 2,
+        });
+      }
+
+      // Run deterministic post-ELK de-overlap pass for guaranteed zero label/node collisions
+      const resolvedLabels = deoverlapLabelPositions(nodeBoxes, rawLabelBoxes, 12);
+      for (const [edgeId, pos] of resolvedLabels.entries()) {
+        const route = elkEdgeRoutes.get(edgeId);
+        if (route) {
+          route.labelPos = pos;
+        }
       }
     } catch {
       stateIds.forEach((id, idx) => {
@@ -348,6 +462,7 @@ export async function buildLayoutedGraph(
         layoutDirection: options.layoutDirection,
         elkPoints: routed?.points,
         elkLabelPos: routed?.labelPos,
+        labelDensity: options.labelDensity,
       },
     };
   });

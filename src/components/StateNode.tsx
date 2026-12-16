@@ -15,6 +15,7 @@ export const StateNode = memo(function StateNode({
     isSimVisited,
     issues,
     layoutDirection,
+    isDimmed,
   } = data;
   const isFinal = config.type === 'final';
   const isAsync = Boolean(config.meta?.isAsync);
@@ -45,7 +46,9 @@ export const StateNode = memo(function StateNode({
 
   return (
     <div
-      className={`relative h-[104px] w-[228px] overflow-hidden rounded-xl border px-3.5 py-2.5 shadow-sm transition-all duration-150 ${borderClass} ${bgClass}`}
+      className={`relative h-[104px] w-[228px] overflow-hidden rounded-xl border px-3.5 py-2.5 shadow-sm transition-all duration-150 ${borderClass} ${bgClass} ${
+        isDimmed ? 'opacity-30' : 'opacity-100'
+      }`}
     >
       <Handle
         type="target"

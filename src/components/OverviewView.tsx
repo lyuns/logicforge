@@ -31,8 +31,8 @@ export function OverviewView({
   const features = [
     {
       icon: <Bot className="h-4.5 w-4.5 text-cyan-500" />,
-      title: '原生 Rust MCP Server 联动',
-      desc: '一条 `logicforge mcp` 命令直连 Claude Desktop / Claude Code；Claude 修改本地状态机后，桌面端毫秒级热更新。',
+      title: '原生 Rust MCP Server 多工具联动',
+      desc: '一条 `logicforge mcp` 命令直连 Codex CLI、Claude Code、Claude Desktop、Cursor 与 Windsurf；AI 修改本地状态机后，桌面端毫秒级热更新。',
     },
     {
       icon: <ShieldCheck className="h-4.5 w-4.5 text-emerald-500" />,
@@ -78,7 +78,7 @@ export function OverviewView({
             {BRAND.tagline}
           </p>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-            把 AI 生成的模糊架构想法锻造为可体检、可仿真、可与本机 Claude 实时协作的确定性状态机闭环。
+            把 AI 生成的模糊架构想法锻造为可体检、可仿真、可与本机 Codex / Claude / Cursor 等 MCP Agent 实时协作的确定性状态机闭环。
             当前运行在{' '}
             <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">
               {mode === 'tauri' ? 'Tauri 2.0 原生桌面模式' : 'GitHub Pages 浏览器满血体验模式'}
@@ -113,7 +113,7 @@ export function OverviewView({
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               <Terminal className="h-4 w-4" />
-              Claude MCP 挂载配置
+              AI 工具 MCP 挂载配置（Codex / Claude / Cursor）
             </button>
 
             <a

@@ -197,7 +197,7 @@ export function App() {
           setMcpPulse(true);
           setTimeout(() => setMcpPulse(false), 2600);
           showToast(
-            `Claude MCP 刚刚更新了 ${payload.ideaId}，画布已实时同步`,
+            `AI MCP 刚刚更新了 ${payload.ideaId}，画布已实时同步`,
             'mcp',
           );
         }
@@ -587,7 +587,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setMcpOpen(true)}
-            title="查看本机 Claude Desktop / Claude Code MCP 挂载配置"
+            title="查看 Codex CLI / Claude / Cursor / VS Code MCP 挂载配置"
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
               mcpPulse
                 ? 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-300'

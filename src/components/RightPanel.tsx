@@ -435,7 +435,7 @@ export function RightPanel({
               {copiedDiff ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  已复制 Diff 与最终 JSON（可直接发给 Claude）
+                  已复制 Diff 与最终 JSON（可直接发给 Codex / Claude）
                 </>
               ) : (
                 <>
@@ -482,7 +482,7 @@ export function RightPanel({
             </div>
             {snapshots.length === 0 ? (
               <p className="rounded-lg border border-dashed border-slate-300 p-4 text-center text-xs text-slate-400 dark:border-slate-800">
-                每次保存或 Claude MCP 修改都会自动归档快照，便于随时对比与回滚。
+                每次保存或 AI MCP 修改都会自动归档快照，便于随时对比与回滚。
               </p>
             ) : (
               <div className="space-y-2">
