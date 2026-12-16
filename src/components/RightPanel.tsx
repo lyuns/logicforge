@@ -170,7 +170,7 @@ export function RightPanel({
   ];
 
   return (
-    <aside className="flex h-full w-[400px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800/80 dark:bg-slate-950">
+    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800/80 dark:bg-slate-950">
       {/* Tab bar */}
       <div className="flex items-center border-b border-slate-200 px-2 pt-1.5 dark:border-slate-800/80">
         {tabs.map((tab) => {

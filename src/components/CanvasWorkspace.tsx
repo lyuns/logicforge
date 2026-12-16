@@ -17,6 +17,8 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
+  ArrowDownUp,
+  ArrowLeftRight,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -24,6 +26,7 @@ import {
   GitBranch,
   Info,
   LayoutGrid,
+  Map as MapIcon,
   Plus,
   Trash2,
   X,
@@ -38,8 +41,11 @@ import type {
 import { normalizeTransitionList } from '../types';
 import {
   buildLayoutedGraph,
+  buildRoundedOrthogonalPath,
   NODE_HEIGHT,
   NODE_WIDTH,
+  type BundledTransitionItem,
+  type LayoutDirection,
   type StudioEdge,
   type StudioNode,
 } from '../lib/layout';
@@ -73,6 +79,7 @@ function CanvasInner({
 }: CanvasWorkspaceProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>([]);
+  const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('DOWN');
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<StudioEdge | null>(null);
   const [pendingConn, setPendingConn] = useState<PendingConnection | null>(null);
@@ -81,55 +88,125 @@ function CanvasInner({
   const [showAddState, setShowAddState] = useState(false);
   const [newStateName, setNewStateName] = useState('');
   const [newStateAsync, setNewStateAsync] = useState(false);
-  const [healthDrawerOpen, setHealthDrawerOpen] = useState(true);
-  const { fitView, setCenter } = useReactFlow();
+  const [healthDrawerOpen, setHealthDrawerOpen] = useState(false);
+  const [showMinimap, setShowMinimap] = useState(false);
+  const { fitBounds, setCenter } = useReactFlow();
   const layoutSeqRef = useRef(0);
 
+  const fitFullGraph = useCallback(
+    (graphNodes: StudioNode[], graphEdges: StudioEdge[], duration = 280) => {
+      if (graphNodes.length === 0) return;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (const n of graphNodes) {
+        minX = Math.min(minX, n.position.x);
+        minY = Math.min(minY, n.position.y);
+        maxX = Math.max(maxX, n.position.x + NODE_WIDTH);
+        maxY = Math.max(maxY, n.position.y + NODE_HEIGHT);
+      }
+
+      for (const e of graphEdges) {
+        for (const pt of e.data?.elkPoints ?? []) {
+          minX = Math.min(minX, pt.x - 20);
+          minY = Math.min(minY, pt.y - 20);
+          maxX = Math.max(maxX, pt.x + 20);
+          maxY = Math.max(maxY, pt.y + 20);
+        }
+        if (e.data?.elkLabelPos) {
+          minX = Math.min(minX, e.data.elkLabelPos.x - 115);
+          maxX = Math.max(maxX, e.data.elkLabelPos.x + 115);
+          minY = Math.min(minY, e.data.elkLabelPos.y - 24);
+          maxY = Math.max(maxY, e.data.elkLabelPos.y + 24);
+        }
+        if (e.data?.isSelfLoop) {
+          const src = graphNodes.find((n) => n.id === e.source);
+          if (src) {
+            maxX = Math.max(maxX, src.position.x + NODE_WIDTH + 150);
+          }
+        }
+      }
+
+      const padX = 44;
+      const padTop = 76; // Leave clear breathing room under floating toolbar
+      const padBottom = 40;
+      void fitBounds(
+        {
+          x: minX - padX,
+          y: minY - padTop,
+          width: Math.max(300, maxX - minX + padX * 2),
+          height: Math.max(240, maxY - minY + padTop + padBottom),
+        },
+        { padding: 0.04, duration },
+      );
+    },
+    [fitBounds],
+  );
+
+  // Auto-open health drawer when errors or warnings appear; keep canvas spacious when 100% healthy
+  useEffect(() => {
+    if (health && health.issues.length > 0) {
+      setHealthDrawerOpen(true);
+    }
+  }, [health?.issues.length]);
+
   const runLayout = useCallback(
-    async (forceElk: boolean, shouldFit: boolean) => {
+    async (
+      direction: LayoutDirection,
+      forceElk: boolean,
+      shouldFit: boolean,
+      clearPersistedPositions = false,
+    ) => {
       const seq = ++layoutSeqRef.current;
       const result = await buildLayoutedGraph(machine, {
         health,
         simActiveState,
         simVisitedStates,
+        layoutDirection: direction,
         forceElkLayout: forceElk,
       });
       if (seq !== layoutSeqRef.current) return;
       setNodes(result.nodes);
       setEdges(result.edges);
 
-      if (forceElk) {
+      if (clearPersistedPositions) {
         const next = structuredClone(machine);
-        for (const n of result.nodes) {
-          const st = next.states[n.id];
-          if (st) {
-            st.meta = { ...(st.meta ?? {}), position: { x: n.position.x, y: n.position.y } };
+        for (const st of Object.values(next.states)) {
+          if (st.meta && 'position' in st.meta) {
+            delete st.meta.position;
           }
         }
         onChangeMachine(next);
       }
+
       if (shouldFit) {
         requestAnimationFrame(() => {
-          void fitView({ padding: 0.18, duration: 280 });
+          fitFullGraph(result.nodes, result.edges, 280);
         });
       }
     },
-    [machine, health, simActiveState, simVisitedStates, setNodes, setEdges, onChangeMachine, fitView],
+    [machine, health, simActiveState, simVisitedStates, setNodes, setEdges, onChangeMachine, fitFullGraph],
   );
 
+  const prevMachineKeyRef = useRef<string>('');
   useEffect(() => {
-    void runLayout(false, false);
-  }, [runLayout]);
+    const key = `${machine.id}::${layoutDirection}`;
+    const switched = prevMachineKeyRef.current !== key;
+    prevMachineKeyRef.current = key;
+    if (switched) {
+      setSelectedStateId(null);
+      setSelectedEdge(null);
+    }
+    void runLayout(layoutDirection, false, switched);
+  }, [runLayout, layoutDirection, machine.id]);
 
-  // Fit view when switching to a different machine ID
-  useEffect(() => {
-    setSelectedStateId(null);
-    setSelectedEdge(null);
-    const timer = setTimeout(() => {
-      void fitView({ padding: 0.18, duration: 300 });
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [machine.id, fitView]);
+  const toggleDirection = () => {
+    const nextDir: LayoutDirection = layoutDirection === 'DOWN' ? 'RIGHT' : 'DOWN';
+    setLayoutDirection(nextDir);
+    void runLayout(nextDir, true, true, true);
+  };
 
   const handleNodeDragStop: OnNodeDrag<StudioNode> = useCallback(
     (_event, draggedNode) => {
@@ -197,16 +274,16 @@ function CanvasInner({
     if (!cleanId || machine.states[cleanId]) return;
 
     const next = structuredClone(machine);
-    const count = Object.keys(next.states).length;
     next.states[cleanId] = {
       type: 'atomic',
       description: newStateAsync ? '异步处理状态' : '新建业务状态',
-      meta: {
-        isAsync: newStateAsync,
-        position: { x: 140 + (count % 3) * 280, y: 120 + Math.floor(count / 3) * 150 },
-      },
+      meta: { isAsync: newStateAsync },
       on: {},
     };
+    // Clear manual positions so ELK lays out the new node collision-free
+    for (const st of Object.values(next.states)) {
+      if (st.meta && 'position' in st.meta) delete st.meta.position;
+    }
     onChangeMachine(next);
     setNewStateName('');
     setNewStateAsync(false);
@@ -227,7 +304,6 @@ function CanvasInner({
     if (!selectedStateId) return;
     const next = structuredClone(machine);
     delete next.states[selectedStateId];
-    // Clean up edges targeting deleted state
     for (const node of Object.values(next.states)) {
       if (!node.on) continue;
       for (const [ev, def] of Object.entries(node.on)) {
@@ -250,23 +326,21 @@ function CanvasInner({
     setSelectedStateId(null);
   };
 
-  const deleteSelectedEdge = () => {
-    if (!selectedEdge?.data) return;
-    const { sourceState, event, kind, branchIndex } = selectedEdge.data;
+  const deleteTransitionItem = (sourceState: string, item: BundledTransitionItem) => {
     const next = structuredClone(machine);
     const src = next.states[sourceState];
     if (!src) return;
-    const map = kind === 'after' ? src.after : src.on;
-    if (!map || !map[event]) return;
+    const map = item.kind === 'after' ? src.after : src.on;
+    if (!map || !map[item.event]) return;
 
-    const list = normalizeTransitionList(map[event]);
-    list.splice(branchIndex, 1);
+    const list = normalizeTransitionList(map[item.event]);
+    list.splice(item.branchIndex, 1);
     if (list.length === 0) {
-      delete map[event];
+      delete map[item.event];
     } else if (list.length === 1) {
-      map[event] = list[0]!;
+      map[item.event] = list[0]!;
     } else {
-      map[event] = list;
+      map[item.event] = list;
     }
     onChangeMachine(next);
     setSelectedEdge(null);
@@ -281,22 +355,22 @@ function CanvasInner({
       void setCenter(
         target.position.x + NODE_WIDTH / 2,
         target.position.y + NODE_HEIGHT / 2,
-        { zoom: 1.1, duration: 320 },
+        { zoom: 1.05, duration: 320 },
       );
     },
     [nodes, setCenter],
   );
 
-  // Built-in HD SVG vector export (100% open-source)
+  // Built-in HD SVG vector export preserving ELK orthogonal edge routes
   const handleExportSvg = () => {
     if (nodes.length === 0) return;
-    const pad = 64;
+    const pad = 90;
     const minX = Math.min(...nodes.map((n) => n.position.x)) - pad;
-    const minY = Math.min(...nodes.map((n) => n.position.y)) - pad - 40;
-    const maxX = Math.max(...nodes.map((n) => n.position.x + NODE_WIDTH)) + pad;
+    const minY = Math.min(...nodes.map((n) => n.position.y)) - pad;
+    const maxX = Math.max(...nodes.map((n) => n.position.x + NODE_WIDTH)) + pad + 140;
     const maxY = Math.max(...nodes.map((n) => n.position.y + NODE_HEIGHT)) + pad;
-    const width = Math.max(600, maxX - minX);
-    const height = Math.max(400, maxY - minY);
+    const width = Math.max(700, maxX - minX);
+    const height = Math.max(500, maxY - minY);
 
     const nodeMap = new Map(nodes.map((n) => [n.id, n]));
     const bg = theme === 'dark' ? '#030712' : '#f8fafc';
@@ -310,24 +384,26 @@ function CanvasInner({
         const s = nodeMap.get(e.source);
         const t = nodeMap.get(e.target);
         if (!s || !t) return '';
-        const x1 = s.position.x + NODE_WIDTH;
-        const y1 = s.position.y + NODE_HEIGHT / 2;
-        const x2 = t.position.x;
-        const y2 = t.position.y + NODE_HEIGHT / 2;
         const stroke = e.data?.stroke ?? '#38bdf8';
-        const label = (e.data?.label ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+        const labelText = (e.data?.items ?? [])
+          .map((i) => i.label)
+          .join(' · ')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;');
 
-        if (e.source === e.target) {
-          const topY = s.position.y - 52;
-          const midX = s.position.x + NODE_WIDTH / 2;
-          return `<path d="M ${x1 - 24} ${s.position.y} C ${x1} ${topY}, ${s.position.x} ${topY}, ${s.position.x + 24} ${s.position.y}" fill="none" stroke="${stroke}" stroke-width="2" marker-end="url(#arrow)" />
-          <text x="${midX}" y="${topY + 12}" text-anchor="middle" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="11">${label}</text>`;
+        if (e.data?.elkPoints && e.data.elkPoints.length >= 2) {
+          const d = buildRoundedOrthogonalPath(e.data.elkPoints, 12);
+          const lp = e.data.elkLabelPos ?? e.data.elkPoints[Math.floor(e.data.elkPoints.length / 2)]!;
+          return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.8" marker-end="url(#arrow)" />
+          <text x="${lp.x}" y="${lp.y}" text-anchor="middle" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="10.5">${labelText}</text>`;
         }
 
-        const mx = (x1 + x2) / 2;
-        const my = (y1 + y2) / 2 - (e.data?.hasReverseEdge ? 26 : 0) + ((e.data?.parallelIndex ?? 0) * 20);
-        return `<path d="M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="2" marker-end="url(#arrow)" />
-        <text x="${mx}" y="${my - 6}" text-anchor="middle" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="11">${label}</text>`;
+        const x1 = s.position.x + NODE_WIDTH / 2;
+        const y1 = s.position.y + NODE_HEIGHT;
+        const x2 = t.position.x + NODE_WIDTH / 2;
+        const y2 = t.position.y;
+        return `<path d="M ${x1} ${y1} L ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="1.8" marker-end="url(#arrow)" />
+        <text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2}" text-anchor="middle" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="10.5">${labelText}</text>`;
       })
       .join('\n');
 
@@ -337,7 +413,7 @@ function CanvasInner({
         const badge = n.data.config.type === 'final' ? 'FINAL' : n.data.config.meta?.isAsync ? 'ASYNC' : '';
         return `<g transform="translate(${n.position.x}, ${n.position.y})">
           <rect width="${NODE_WIDTH}" height="${NODE_HEIGHT}" rx="12" fill="${cardBg}" stroke="${cardStroke}" stroke-width="1.5" />
-          <text x="14" y="28" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="13" font-weight="600">${n.id}</text>
+          <text x="14" y="28" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="12.5" font-weight="600">${n.id}</text>
           ${badge ? `<text x="${NODE_WIDTH - 14}" y="27" text-anchor="end" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="10" font-weight="600">${badge}</text>` : ''}
           <text x="14" y="54" fill="${textMuted}" font-family="system-ui,sans-serif" font-size="11">${desc}</text>
         </g>`;
@@ -360,7 +436,7 @@ function CanvasInner({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${machine.id || 'state-machine'}.svg`;
+    a.download = `${machine.id || 'logicforge-machine'}.svg`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -383,12 +459,12 @@ function CanvasInner({
   return (
     <div className="relative flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
       {/* Canvas floating toolbar */}
-      <div className="pointer-events-none absolute left-3.5 right-3.5 top-3 z-20 flex items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/92 p-1 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+      <div className="pointer-events-none absolute left-3 right-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
+        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white/92 p-1 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
           <button
             type="button"
             onClick={() => setShowAddState((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Plus className="h-3.5 w-3.5 text-cyan-500" />
             添加状态
@@ -398,22 +474,54 @@ function CanvasInner({
 
           <button
             type="button"
-            onClick={() => void runLayout(true, true)}
-            title="使用 ELK 分层算法自动重排画布节点"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            onClick={() => void runLayout(layoutDirection, true, true, true)}
+            title="使用 ELK 正交布线重新排版（消除交叉与重叠）"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <LayoutGrid className="h-3.5 w-3.5 text-indigo-500" />
-            ELK 自动排版
+            ELK 重排
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleDirection}
+            title="切换画布排版方向（纵向 TB / 横向 LR）"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {layoutDirection === 'DOWN' ? (
+              <>
+                <ArrowDownUp className="h-3.5 w-3.5 text-cyan-500" />
+                纵向
+              </>
+            ) : (
+              <>
+                <ArrowLeftRight className="h-3.5 w-3.5 text-cyan-500" />
+                横向
+              </>
+            )}
           </button>
 
           <button
             type="button"
             onClick={handleExportSvg}
             title="导出高清矢量 SVG 图表"
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Download className="h-3.5 w-3.5 text-emerald-500" />
-            导出 SVG
+            SVG
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowMinimap((v) => !v)}
+            title={showMinimap ? '隐藏小地图' : '显示小地图'}
+            className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+              showMinimap
+                ? 'bg-slate-100 text-cyan-600 dark:bg-slate-800 dark:text-cyan-400'
+                : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+            }`}
+          >
+            <MapIcon className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -422,7 +530,7 @@ function CanvasInner({
           <button
             type="button"
             onClick={() => setHealthDrawerOpen((v) => !v)}
-            className={`pointer-events-auto inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition ${
+            className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition ${
               health.status === 'critical'
                 ? 'border-rose-500/40 bg-rose-50/95 text-rose-700 dark:bg-rose-950/90 dark:text-rose-300'
                 : health.status === 'warning'
@@ -633,45 +741,52 @@ function CanvasInner({
         </div>
       )}
 
-      {/* Selected Edge Quick Inspector */}
+      {/* Selected Bundled Edge Inspector */}
       {selectedEdge?.data && (
-        <div className="absolute right-3.5 top-16 z-20 w-72 rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="absolute right-3.5 top-16 z-20 w-80 rounded-xl border border-slate-200 bg-white/95 p-3.5 shadow-xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
           <div className="flex items-center justify-between">
             <span className="font-mono text-xs font-semibold text-cyan-600 dark:text-cyan-400">
-              {selectedEdge.data.event}
-            </span>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={deleteSelectedEdge}
-                title="删除此转移连线"
-                className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedEdge(null)}
-                className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-          <div className="mt-2 space-y-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">
-            <div>
               {selectedEdge.data.sourceState} → {selectedEdge.data.targetState}
-            </div>
-            {selectedEdge.data.guard && (
-              <div className="text-amber-600 dark:text-amber-400">
-                guard: {selectedEdge.data.guard}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedEdge(null)}
+              className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-2.5 space-y-2">
+            {selectedEdge.data.items.map((item, idx) => (
+              <div
+                key={`${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
+                className="flex items-start justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-950"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold text-slate-800 dark:text-slate-100">
+                    {item.kind === 'after' ? `⏱ after ${item.event}ms` : item.event}
+                  </div>
+                  {item.guard && (
+                    <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                      guard: {item.guard}
+                    </div>
+                  )}
+                  {item.actions.length > 0 && (
+                    <div className="mt-0.5 text-[10px] text-indigo-600 dark:text-indigo-400">
+                      actions: {item.actions.join(', ')}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => deleteTransitionItem(selectedEdge.data!.sourceState, item)}
+                  title="删除此转移分支"
+                  className="rounded p-1 text-rose-500 hover:bg-rose-500/15"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
-            )}
-            {selectedEdge.data.actions.length > 0 && (
-              <div className="text-indigo-600 dark:text-indigo-400">
-                actions: {selectedEdge.data.actions.join(', ')}
-              </div>
-            )}
+            ))}
           </div>
         </div>
       )}
@@ -697,8 +812,9 @@ function CanvasInner({
             setSelectedEdge(null);
           }}
           fitView
-          minZoom={0.25}
-          maxZoom={2}
+          fitViewOptions={{ padding: 0.14 }}
+          minZoom={0.28}
+          maxZoom={1.75}
           proOptions={{ hideAttribution: true }}
         >
           <Background
@@ -708,23 +824,26 @@ function CanvasInner({
             color={theme === 'dark' ? '#1e293b' : '#cbd5e1'}
           />
           <Controls position="bottom-left" />
-          <MiniMap
-            position="bottom-right"
-            nodeColor={(n) => {
-              const d = n.data as StudioNode['data'] | undefined;
-              if (d?.isSimActive) return '#10b981';
-              if (d?.issues?.some((i) => i.severity === 'error')) return '#f43f5e';
-              if (d?.issues?.some((i) => i.severity === 'warning')) return '#f59e0b';
-              return theme === 'dark' ? '#334155' : '#94a3b8';
-            }}
-            maskColor={theme === 'dark' ? 'rgba(2, 6, 23, 0.72)' : 'rgba(241, 245, 249, 0.72)'}
-          />
+          {showMinimap && (
+            <MiniMap
+              position="bottom-right"
+              style={{ width: 148, height: 100 }}
+              nodeColor={(n) => {
+                const d = n.data as StudioNode['data'] | undefined;
+                if (d?.isSimActive) return '#10b981';
+                if (d?.issues?.some((i) => i.severity === 'error')) return '#f43f5e';
+                if (d?.issues?.some((i) => i.severity === 'warning')) return '#f59e0b';
+                return theme === 'dark' ? '#334155' : '#94a3b8';
+              }}
+              maskColor={theme === 'dark' ? 'rgba(2, 6, 23, 0.72)' : 'rgba(241, 245, 249, 0.72)'}
+            />
+          )}
         </ReactFlow>
       </div>
 
       {/* Collapsible Bottom Static Topology Health Drawer */}
       {health && healthDrawerOpen && (
-        <div className="max-h-44 shrink-0 overflow-y-auto border-t border-slate-200 bg-white/95 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/95">
+        <div className="max-h-40 shrink-0 overflow-y-auto border-t border-slate-200 bg-white/95 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/95">
           <div className="mb-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
             <div className="flex items-center gap-3 font-mono">
               <span>状态: {health.metrics.totalStates}</span>

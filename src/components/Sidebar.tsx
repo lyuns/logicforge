@@ -66,7 +66,7 @@ export function Sidebar({
   };
 
   return (
-    <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800/80 dark:bg-slate-950">
+    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800/80 dark:bg-slate-950">
       {/* Top header: Library + New button */}
       <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800/80">
         <div className="flex items-center gap-1.5">

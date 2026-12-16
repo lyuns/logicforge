@@ -2,16 +2,52 @@ import { memo } from 'react';
 import {
   BaseEdge,
   EdgeLabelRenderer,
-  getBezierPath,
+  getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react';
-import type { StudioEdge } from '../lib/layout';
+import {
+  buildRoundedOrthogonalPath,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  type Point2D,
+  type StudioEdge,
+} from '../lib/layout';
+
+function midpointAlongPolyline(points: Point2D[]): Point2D {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return points[0]!;
+
+  let total = 0;
+  const segLengths: number[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const d = Math.hypot(points[i + 1]!.x - points[i]!.x, points[i + 1]!.y - points[i]!.y);
+    segLengths.push(d);
+    total += d;
+  }
+
+  let targetDist = total / 2;
+  for (let i = 0; i < segLengths.length; i++) {
+    const len = segLengths[i]!;
+    if (targetDist <= len && len > 0) {
+      const t = targetDist / len;
+      return {
+        x: points[i]!.x + (points[i + 1]!.x - points[i]!.x) * t,
+        y: points[i]!.y + (points[i + 1]!.y - points[i]!.y) * t,
+      };
+    }
+    targetDist -= len;
+  }
+  return points[Math.floor(points.length / 2)]!;
+}
 
 /**
- * Custom edge renderer that cleanly separates:
- * 1. Self-loops (`source === target`): smooth top-loop cubic bezier arc above the node
- * 2. Parallel & bidirectional edges: perpendicular quadratic bezier offset so arrows & labels never collide
- * 3. Standard single edges: crisp smooth bezier path with high-contrast label pill
+ * High-legibility custom edge renderer:
+ * 1. Uses ELK's exact collision-free orthogonal `startPoint -> bendPoints -> endPoint` rounded path
+ *    and ELK's collision-free `(labelX, labelY)` when available.
+ * 2. Renders parallel transitions between the same (source -> target) as ONE cleanly stacked
+ *    multi-row badge pill (zero label-on-label collisions).
+ * 3. Renders self-loops cleanly outside the right side of the node.
+ * 4. Smoothly falls back to React Flow smooth-step path when the user manually drags nodes.
  */
 export const TransitionEdge = memo(function TransitionEdge({
   id,
@@ -26,63 +62,66 @@ export const TransitionEdge = memo(function TransitionEdge({
   data,
 }: EdgeProps<StudioEdge>) {
   const stroke = data?.stroke ?? '#38bdf8';
-  const label = data?.label ?? '';
+  const items = data?.items ?? [];
   const isSelfLoop = Boolean(data?.isSelfLoop);
-  const parallelIndex = data?.parallelIndex ?? 0;
-  const parallelCount = data?.parallelCount ?? 1;
   const hasReverseEdge = Boolean(data?.hasReverseEdge);
   const isSimActiveSource = Boolean(data?.isSimActiveSource);
+  const layoutDirection = data?.layoutDirection ?? 'DOWN';
+  const elkPoints = data?.elkPoints;
+  const elkLabelPos = data?.elkLabelPos;
 
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
   let labelY = (sourceY + targetY) / 2;
 
   if (isSelfLoop) {
-    // Arc cleanly over the top of the node so self-loop arrows & labels never overlap node content
-    const loopLift = 72 + parallelIndex * 28;
-    const spreadX = 36 + parallelIndex * 10;
-    const x1 = sourceX;
-    const y1 = sourceY - 10;
-    const x2 = targetX;
-    const y2 = targetY - 10;
-    const midX = (x1 + x2) / 2;
-    const topY = Math.min(y1, y2) - loopLift;
-
-    edgePath = `M ${x1} ${y1} C ${x1 + spreadX} ${topY}, ${x2 - spreadX} ${topY}, ${x2} ${y2}`;
-    labelX = midX;
-    labelY = topY + 14;
-  } else if (parallelCount > 1 || hasReverseEdge) {
-    // Compute perpendicular offset vector so bidirectional (A->B / B->A) and parallel edges stay distinct
-    const dx = targetX - sourceX;
-    const dy = targetY - sourceY;
-    const len = Math.hypot(dx, dy) || 1;
-    const nx = -dy / len;
-    const ny = dx / len;
-
-    const centeredIdx = parallelIndex - (parallelCount - 1) / 2;
-    const baseBias = hasReverseEdge ? 34 : 0;
-    const offset = baseBias + centeredIdx * 36;
-
-    const ctrlX = (sourceX + targetX) / 2 + nx * offset;
-    const ctrlY = (sourceY + targetY) / 2 + ny * offset;
-
-    edgePath = `M ${sourceX} ${sourceY} Q ${ctrlX} ${ctrlY} ${targetX} ${targetY}`;
-    // Point on quadratic bezier at t = 0.5
-    labelX = 0.25 * sourceX + 0.5 * ctrlX + 0.25 * targetX;
-    labelY = 0.25 * sourceY + 0.5 * ctrlY + 0.25 * targetY;
+    // Draw a crisp side-loop outside the right edge of the node so it never touches node content
+    if (layoutDirection === 'DOWN') {
+      const rightEdgeX = sourceX + NODE_WIDTH / 2;
+      const topY = sourceY - NODE_HEIGHT + 24;
+      const botY = sourceY - 24;
+      const loopOutX = rightEdgeX + 64;
+      edgePath = `M ${rightEdgeX} ${botY} C ${loopOutX} ${botY}, ${loopOutX} ${topY}, ${rightEdgeX} ${topY}`;
+      labelX = loopOutX + 54;
+      labelY = (topY + botY) / 2;
+    } else {
+      const topEdgeY = sourceY - NODE_HEIGHT / 2;
+      const leftX = sourceX - NODE_WIDTH + 34;
+      const rightX = sourceX - 34;
+      const loopTopY = topEdgeY - 58;
+      edgePath = `M ${rightX} ${topEdgeY} C ${rightX + 20} ${loopTopY}, ${leftX - 20} ${loopTopY}, ${leftX} ${topEdgeY}`;
+      labelX = (leftX + rightX) / 2;
+      labelY = loopTopY - 12;
+    }
+  } else if (elkPoints && elkPoints.length >= 2) {
+    edgePath = buildRoundedOrthogonalPath(elkPoints, 12);
+    const pos = elkLabelPos ?? midpointAlongPolyline(elkPoints);
+    labelX = pos.x;
+    labelY = pos.y;
   } else {
-    const [path, lx, ly] = getBezierPath({
+    // Manual-dragged fallback: clean smoothstep with offset when bidirectional
+    const offset = hasReverseEdge ? 38 : 24;
+    const [path, lx, ly] = getSmoothStepPath({
       sourceX,
       sourceY,
-      sourcePosition,
       targetX,
       targetY,
+      sourcePosition,
       targetPosition,
-      curvature: 0.28,
+      borderRadius: 12,
+      offset,
     });
     edgePath = path;
-    labelX = lx;
-    labelY = ly;
+    if (hasReverseEdge) {
+      const dx = targetX - sourceX;
+      const dy = targetY - sourceY;
+      const len = Math.hypot(dx, dy) || 1;
+      labelX = lx + (-dy / len) * 20;
+      labelY = ly + (dx / len) * 20;
+    } else {
+      labelX = lx;
+      labelY = ly;
+    }
   }
 
   return (
@@ -93,27 +132,53 @@ export const TransitionEdge = memo(function TransitionEdge({
         markerEnd={markerEnd}
         style={{
           stroke,
-          strokeWidth: selected ? 3 : isSimActiveSource ? 2.5 : 1.9,
-          opacity: selected || isSimActiveSource ? 1 : 0.88,
+          strokeWidth: selected ? 2.8 : isSimActiveSource ? 2.4 : 1.75,
+          opacity: selected || isSimActiveSource ? 1 : 0.85,
         }}
       />
-      {label && (
+      {items.length > 0 && (
         <EdgeLabelRenderer>
           <div
             style={{
               position: 'absolute',
-              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+              transform: `translate(-50%, -50%) translate(${Math.round(labelX)}px, ${Math.round(labelY)}px)`,
               pointerEvents: 'all',
             }}
-            className={`nodrag nopan cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium shadow-sm transition-colors ${
+            title={items.map((i) => i.label).join('\n')}
+            className={`nodrag nopan max-w-[232px] cursor-pointer rounded-lg border px-2 py-1 shadow-sm backdrop-blur-sm transition-colors ${
               selected
-                ? 'border-cyan-500 bg-cyan-50 text-cyan-800 dark:bg-cyan-950 dark:text-cyan-200'
+                ? 'z-30 border-cyan-500 bg-cyan-50/98 text-cyan-900 dark:bg-cyan-950/98 dark:text-cyan-100'
                 : isSimActiveSource
-                  ? 'border-emerald-500/60 bg-emerald-50/95 text-emerald-800 dark:bg-emerald-950/95 dark:text-emerald-200'
-                  : 'border-slate-200 bg-white/95 text-slate-700 hover:border-slate-300 dark:border-slate-700/80 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-slate-600'
+                  ? 'z-20 border-emerald-500/60 bg-emerald-50/95 text-emerald-900 dark:bg-emerald-950/95 dark:text-emerald-100'
+                  : 'z-10 border-slate-200/95 bg-white/95 text-slate-700 hover:border-cyan-400 dark:border-slate-700/90 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-cyan-500/70'
             }`}
           >
-            {label}
+            <div className="flex flex-col gap-0.5">
+              {items.map((item, idx) => {
+                const dotColor =
+                  item.tone === 'error'
+                    ? 'bg-rose-500'
+                    : item.tone === 'timeout'
+                      ? 'bg-amber-500'
+                      : 'bg-sky-500';
+                return (
+                  <div
+                    key={`${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
+                    className="flex items-center gap-1.5 font-mono text-[10px] leading-tight"
+                  >
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+                    <span className="truncate font-semibold">
+                      {item.kind === 'after' ? `⏱ ${item.event}ms` : item.event}
+                    </span>
+                    {item.guard && (
+                      <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-700 dark:text-amber-300">
+                        {item.guard}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </EdgeLabelRenderer>
       )}

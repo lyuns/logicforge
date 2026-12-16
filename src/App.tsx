@@ -8,6 +8,8 @@ import {
   Info,
   LayoutDashboard,
   Moon,
+  PanelLeft,
+  PanelRight,
   Play,
   Redo2,
   Save,
@@ -87,6 +89,8 @@ export function App() {
   const [simLogs, setSimLogs] = useState<SimLogEntry[]>([]);
 
   // Modals & Toast notifications
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [supportOpen, setSupportOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -450,6 +454,35 @@ export function App() {
 
           <div className="h-4 w-px bg-slate-200 dark:bg-slate-800" />
 
+          {view === 'studio' && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setLeftPanelOpen((v) => !v)}
+                title={leftPanelOpen ? '收起左侧思路库' : '展开左侧思路库'}
+                className={`rounded-md p-1.5 transition ${
+                  leftPanelOpen
+                    ? 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
+                    : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <PanelLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightPanelOpen((v) => !v)}
+                title={rightPanelOpen ? '收起右侧编辑器/仿真面板' : '展开右侧编辑器/仿真面板'}
+                className={`rounded-md p-1.5 transition ${
+                  rightPanelOpen
+                    ? 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-100'
+                    : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Studio / Overview Switcher */}
           <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-900">
             <button
@@ -653,26 +686,28 @@ export function App() {
         />
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <Sidebar
-            mode={envAdapter.mode}
-            ideas={ideas}
-            activeId={activeDoc?.id ?? null}
-            title={draftTitle}
-            rawIdea={draftRawIdea}
-            onSelect={(id) => void loadIdeaById(id)}
-            onCreateBlank={(t) => void handleCreateBlank(t)}
-            onCreateFromTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
-            onDelete={(id) => void handleDeleteIdea(id)}
-            onChangeTitle={(t) => {
-              setDraftTitle(t);
-              setDirty(true);
-            }}
-            onChangeRawIdea={(r) => {
-              setDraftRawIdea(r);
-              setDirty(true);
-            }}
-            onResetDemos={envAdapter.mode === 'web' ? () => void handleResetDemos() : undefined}
-          />
+          {leftPanelOpen && (
+            <Sidebar
+              mode={envAdapter.mode}
+              ideas={ideas}
+              activeId={activeDoc?.id ?? null}
+              title={draftTitle}
+              rawIdea={draftRawIdea}
+              onSelect={(id) => void loadIdeaById(id)}
+              onCreateBlank={(t) => void handleCreateBlank(t)}
+              onCreateFromTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
+              onDelete={(id) => void handleDeleteIdea(id)}
+              onChangeTitle={(t) => {
+                setDraftTitle(t);
+                setDirty(true);
+              }}
+              onChangeRawIdea={(r) => {
+                setDraftRawIdea(r);
+                setDirty(true);
+              }}
+              onResetDemos={envAdapter.mode === 'web' ? () => void handleResetDemos() : undefined}
+            />
+          )}
 
           {activeDoc && draftMachine && baselineMachine ? (
             <>
@@ -685,48 +720,50 @@ export function App() {
                 onChangeMachine={handleMachineEdit}
               />
 
-              <RightPanel
-                theme={theme}
-                activeTab={rightTab}
-                onChangeTab={setRightTab}
-                idea={activeDoc}
-                baselineMachine={baselineMachine}
-                machine={draftMachine}
-                onChangeMachine={handleMachineEdit}
-                simState={simState}
-                simDone={simDone}
-                simError={simError}
-                simEvents={simEvents}
-                simGuardValues={simGuardValues}
-                simLogs={simLogs}
-                onSimToggleGuard={handleSimToggleGuard}
-                onSimSendEvent={handleSimSendEvent}
-                onSimReset={handleSimReset}
-                snapshots={snapshots}
-                onCreateSnapshot={async (reason) => {
-                  await envAdapter.createSnapshot(activeDoc.id, reason);
-                  const snaps = await envAdapter.listSnapshots(activeDoc.id);
-                  setSnapshots(snaps);
-                  showToast('已创建本地快照', 'success');
-                }}
-                onCompareSnapshot={async (snapshotId) => {
-                  const snap = await envAdapter.getSnapshot(activeDoc.id, snapshotId);
-                  return snap.document.machine;
-                }}
-                onRestoreSnapshot={async (snapshotId) => {
-                  const restored = await envAdapter.restoreSnapshot(activeDoc.id, snapshotId);
-                  setActiveDoc(restored.idea);
-                  setBaselineMachine(structuredClone(restored.idea.machine));
-                  setDraftTitle(restored.idea.title);
-                  setDraftRawIdea(restored.idea.rawIdea);
-                  setDraftMachine(structuredClone(restored.idea.machine));
-                  setHealth(restored.health);
-                  setDirty(false);
-                  const snaps = await envAdapter.listSnapshots(activeDoc.id);
-                  setSnapshots(snaps);
-                  showToast('已回滚至选定历史快照', 'success');
-                }}
-              />
+              {rightPanelOpen && (
+                <RightPanel
+                  theme={theme}
+                  activeTab={rightTab}
+                  onChangeTab={setRightTab}
+                  idea={activeDoc}
+                  baselineMachine={baselineMachine}
+                  machine={draftMachine}
+                  onChangeMachine={handleMachineEdit}
+                  simState={simState}
+                  simDone={simDone}
+                  simError={simError}
+                  simEvents={simEvents}
+                  simGuardValues={simGuardValues}
+                  simLogs={simLogs}
+                  onSimToggleGuard={handleSimToggleGuard}
+                  onSimSendEvent={handleSimSendEvent}
+                  onSimReset={handleSimReset}
+                  snapshots={snapshots}
+                  onCreateSnapshot={async (reason) => {
+                    await envAdapter.createSnapshot(activeDoc.id, reason);
+                    const snaps = await envAdapter.listSnapshots(activeDoc.id);
+                    setSnapshots(snaps);
+                    showToast('已创建本地快照', 'success');
+                  }}
+                  onCompareSnapshot={async (snapshotId) => {
+                    const snap = await envAdapter.getSnapshot(activeDoc.id, snapshotId);
+                    return snap.document.machine;
+                  }}
+                  onRestoreSnapshot={async (snapshotId) => {
+                    const restored = await envAdapter.restoreSnapshot(activeDoc.id, snapshotId);
+                    setActiveDoc(restored.idea);
+                    setBaselineMachine(structuredClone(restored.idea.machine));
+                    setDraftTitle(restored.idea.title);
+                    setDraftRawIdea(restored.idea.rawIdea);
+                    setDraftMachine(structuredClone(restored.idea.machine));
+                    setHealth(restored.health);
+                    setDirty(false);
+                    const snaps = await envAdapter.listSnapshots(activeDoc.id);
+                    setSnapshots(snaps);
+                    showToast('已回滚至选定历史快照', 'success');
+                  }}
+                />
+              )}
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-400">

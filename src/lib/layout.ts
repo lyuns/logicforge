@@ -11,8 +11,10 @@ import { normalizeActions, normalizeTransitionList } from '../types';
 
 const elk = new ELK();
 
-export const NODE_WIDTH = 236;
-export const NODE_HEIGHT = 100;
+export const NODE_WIDTH = 228;
+export const NODE_HEIGHT = 104;
+
+export type LayoutDirection = 'DOWN' | 'RIGHT';
 
 export interface StateNodeData extends Record<string, unknown> {
   stateId: string;
@@ -21,24 +23,37 @@ export interface StateNodeData extends Record<string, unknown> {
   isSimActive: boolean;
   isSimVisited: boolean;
   issues: HealthIssue[];
+  layoutDirection: LayoutDirection;
 }
 
-export interface TransitionEdgeData extends Record<string, unknown> {
-  sourceState: string;
-  targetState: string;
+export interface BundledTransitionItem {
   event: string;
   kind: 'event' | 'after';
   branchIndex: number;
   guard?: string;
   actions: string[];
   label: string;
+  tone: 'normal' | 'error' | 'timeout';
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface TransitionEdgeData extends Record<string, unknown> {
+  sourceState: string;
+  targetState: string;
+  items: BundledTransitionItem[];
   stroke: string;
   isSelfLoop: boolean;
-  /** Perpendicular offset index for cleanly separating parallel & bidirectional edges */
-  parallelIndex: number;
-  parallelCount: number;
   hasReverseEdge: boolean;
   isSimActiveSource: boolean;
+  layoutDirection: LayoutDirection;
+  /** Exact collision-free polyline points computed by ELK orthogonal routing */
+  elkPoints?: Point2D[];
+  /** Exact collision-free label center coordinates computed by ELK */
+  elkLabelPos?: Point2D;
 }
 
 export type StudioNode = Node<StateNodeData, 'stateNode'>;
@@ -48,25 +63,96 @@ export interface BuildGraphOptions {
   health: HealthReport | null;
   simActiveState?: string | null;
   simVisitedStates?: Set<string>;
+  layoutDirection: LayoutDirection;
   forceElkLayout?: boolean;
 }
 
-interface RawEdgeItem {
+interface ElkSection {
+  startPoint: Point2D;
+  endPoint: Point2D;
+  bendPoints?: Point2D[];
+}
+
+interface ElkLabelOut {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+interface ElkEdgeOut {
   id: string;
-  source: string;
-  target: string;
-  event: string;
-  kind: 'event' | 'after';
-  branchIndex: number;
-  guard?: string;
-  actions: string[];
-  label: string;
-  stroke: string;
+  sections?: ElkSection[];
+  labels?: ElkLabelOut[];
+}
+
+function classifyTone(event: string, kind: 'event' | 'after'): BundledTransitionItem['tone'] {
+  if (/(ERROR|ERR|FAIL|REJECT|ABORT|CANCEL)/i.test(event)) return 'error';
+  if (kind === 'after' || /(TIMEOUT|EXPIRE|DEADLINE)/i.test(event)) return 'timeout';
+  return 'normal';
+}
+
+function estimateBadgeDimensions(items: BundledTransitionItem[]): { width: number; height: number } {
+  let maxChars = 0;
+  for (const item of items) {
+    const len = item.event.length + (item.guard ? item.guard.length + 3 : 0);
+    if (len > maxChars) maxChars = len;
+  }
+  const clampedChars = Math.min(maxChars, 32);
+  const width = Math.max(96, Math.min(224, clampedChars * 6.8 + 26));
+  const height = Math.max(24, items.length * 19 + 10);
+  return { width: Math.round(width), height: Math.round(height) };
 }
 
 /**
- * Converts a StateMachineConfig into React Flow nodes and custom TransitionEdges,
- * computing parallel/bidirectional curve offsets and self-loop geometry on top of ELK layered layout.
+ * Builds a smooth rounded-corner SVG path from an orthogonal polyline (`start -> bends -> end`).
+ */
+export function buildRoundedOrthogonalPath(points: Point2D[], radius = 10): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0]!.x} ${points[0]!.y}`;
+  if (points.length === 2) {
+    return `M ${points[0]!.x} ${points[0]!.y} L ${points[1]!.x} ${points[1]!.y}`;
+  }
+
+  let d = `M ${points[0]!.x} ${points[0]!.y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    const next = points[i + 1]!;
+
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const len1 = Math.hypot(dx1, dy1);
+
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len2 = Math.hypot(dx2, dy2);
+
+    if (len1 < 0.5 || len2 < 0.5) {
+      d += ` L ${curr.x} ${curr.y}`;
+      continue;
+    }
+
+    const r = Math.min(radius, len1 / 2, len2 / 2);
+    const p1x = curr.x - (dx1 / len1) * r;
+    const p1y = curr.y - (dy1 / len1) * r;
+    const p2x = curr.x + (dx2 / len2) * r;
+    const p2y = curr.y + (dy2 / len2) * r;
+
+    d += ` L ${p1x} ${p1y} Q ${curr.x} ${curr.y} ${p2x} ${p2y}`;
+  }
+
+  const last = points[points.length - 1]!;
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+/**
+ * Converts a StateMachineConfig into React Flow nodes and bundled edges:
+ * 1. Bundles parallel transitions between the same (source -> target) pair into 1 crisp edge
+ *    with a stacked multi-row badge (eliminates all parallel label-on-label overlaps).
+ * 2. Feeds actual badge dimensions into ELK `layered` + `ORTHOGONAL` edge routing so ELK
+ *    routes back-edges cleanly AROUND intermediate nodes and places every label collision-free.
  */
 export async function buildLayoutedGraph(
   machine: StateMachineConfig,
@@ -75,10 +161,11 @@ export async function buildLayoutedGraph(
   const stateIds = Object.keys(machine.states ?? {});
   const stateSet = new Set(stateIds);
 
-  const rawItems: RawEdgeItem[] = [];
-  const elkEdges: Array<{ id: string; sources: string[]; targets: string[] }> = [];
-  const directedPairs = new Set<string>();
-  const pairGroups = new Map<string, RawEdgeItem[]>();
+  // Group all transitions sharing the same directed (source -> target) pair
+  const groupedEdges = new Map<
+    string,
+    { source: string; target: string; items: BundledTransitionItem[] }
+  >();
 
   for (const stateId of stateIds) {
     const node = machine.states[stateId]!;
@@ -94,43 +181,25 @@ export async function buildLayoutedGraph(
           const target = tr.target && tr.target.length > 0 ? tr.target : stateId;
           if (!stateSet.has(target)) return;
 
-          const edgeId = `${stateId}__${kind}__${event}__${branchIndex}__${target}`;
-          const actions = normalizeActions(tr.actions);
-          const prefix = kind === 'after' ? `⏱ ${event}ms` : event;
-          const guardLabel = tr.guard ? ` [${tr.guard}]` : '';
-          const label = `${prefix}${guardLabel}`;
-
-          const isErrorEdge = /(ERROR|ERR|FAIL|REJECT|ABORT|CANCEL)/i.test(event);
-          const isTimeoutEdge = kind === 'after' || /(TIMEOUT|EXPIRE|DEADLINE)/i.test(event);
-          const stroke = isErrorEdge
-            ? '#f43f5e'
-            : isTimeoutEdge
-              ? '#f59e0b'
-              : '#38bdf8';
-
-          const item: RawEdgeItem = {
-            id: edgeId,
+          const key = `${stateId}->${target}`;
+          const existing = groupedEdges.get(key) ?? {
             source: stateId,
             target,
+            items: [],
+          };
+
+          const prefix = kind === 'after' ? `⏱ ${event}ms` : event;
+          const guardLabel = tr.guard ? ` [${tr.guard}]` : '';
+          existing.items.push({
             event,
             kind,
             branchIndex,
             guard: tr.guard,
-            actions,
-            label,
-            stroke,
-          };
-
-          rawItems.push(item);
-          const dirKey = `${stateId}->${target}`;
-          directedPairs.add(dirKey);
-          const group = pairGroups.get(dirKey) ?? [];
-          group.push(item);
-          pairGroups.set(dirKey, group);
-
-          if (stateId !== target) {
-            elkEdges.push({ id: edgeId, sources: [stateId], targets: [target] });
-          }
+            actions: normalizeActions(tr.actions),
+            label: `${prefix}${guardLabel}`,
+            tone: classifyTone(event, kind),
+          });
+          groupedEdges.set(key, existing);
         });
       }
     };
@@ -139,47 +208,7 @@ export async function buildLayoutedGraph(
     collect(node.after, 'after');
   }
 
-  const edges: StudioEdge[] = rawItems.map((item) => {
-    const dirKey = `${item.source}->${item.target}`;
-    const revKey = `${item.target}->${item.source}`;
-    const group = pairGroups.get(dirKey) ?? [item];
-    const parallelIndex = group.findIndex((g) => g.id === item.id);
-    const isSelfLoop = item.source === item.target;
-    const hasReverseEdge = !isSelfLoop && directedPairs.has(revKey);
-    const isSimActiveSource = options.simActiveState === item.source;
-
-    return {
-      id: item.id,
-      type: 'transitionEdge',
-      source: item.source,
-      target: item.target,
-      animated: isSimActiveSource,
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        width: 16,
-        height: 16,
-        color: isSimActiveSource ? '#10b981' : item.stroke,
-      },
-      data: {
-        sourceState: item.source,
-        targetState: item.target,
-        event: item.event,
-        kind: item.kind,
-        branchIndex: item.branchIndex,
-        guard: item.guard,
-        actions: item.actions,
-        label: item.label,
-        stroke: isSimActiveSource ? '#10b981' : item.stroke,
-        isSelfLoop,
-        parallelIndex,
-        parallelCount: group.length,
-        hasReverseEdge,
-        isSimActiveSource,
-      },
-    };
-  });
-
-  const allHavePositions =
+  const allHasPersistedPositions =
     !options.forceElkLayout &&
     stateIds.length > 0 &&
     stateIds.every((id) => {
@@ -187,32 +216,58 @@ export async function buildLayoutedGraph(
       return pos && typeof pos.x === 'number' && typeof pos.y === 'number';
     });
 
-  const positions = new Map<string, { x: number; y: number }>();
+  const positions = new Map<string, Point2D>();
+  const elkEdgeRoutes = new Map<string, { points: Point2D[]; labelPos?: Point2D }>();
 
-  if (allHavePositions) {
+  const nonSelfEdges = Array.from(groupedEdges.entries()).filter(
+    ([, group]) => group.source !== group.target,
+  );
+
+  if (allHasPersistedPositions) {
     for (const id of stateIds) {
       const pos = machine.states[id]!.meta!.position!;
       positions.set(id, { x: pos.x, y: pos.y });
     }
   } else if (stateIds.length > 0) {
+    const isDown = options.layoutDirection === 'DOWN';
     try {
       const elkGraph = await elk.layout({
         id: 'root',
         layoutOptions: {
           'elk.algorithm': 'layered',
-          'elk.direction': 'RIGHT',
-          'elk.spacing.nodeNode': '68',
-          'elk.layered.spacing.nodeNodeBetweenLayers': '136',
-          'elk.layered.spacing.edgeNodeBetweenLayers': '48',
-          'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+          'elk.direction': options.layoutDirection,
+          'elk.edgeRouting': 'ORTHOGONAL',
+          'elk.spacing.nodeNode': isDown ? '92' : '82',
+          'elk.layered.spacing.nodeNodeBetweenLayers': isDown ? '118' : '220',
+          'elk.spacing.edgeNode': '46',
+          'elk.spacing.edgeEdge': '32',
+          'elk.layered.spacing.edgeNodeBetweenLayers': '44',
+          'elk.layered.spacing.edgeEdgeBetweenLayers': '28',
+          'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
           'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+          'elk.edgeLabels.placement': 'CENTER',
+          'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
         },
         children: stateIds.map((id) => ({
           id,
           width: NODE_WIDTH,
           height: NODE_HEIGHT,
         })),
-        edges: elkEdges,
+        edges: nonSelfEdges.map(([key, group]) => {
+          const dims = estimateBadgeDimensions(group.items);
+          return {
+            id: key,
+            sources: [group.source],
+            targets: [group.target],
+            labels: [
+              {
+                text: group.items.map((i) => i.label).join(' / '),
+                width: dims.width,
+                height: dims.height,
+              },
+            ],
+          };
+        }),
       });
 
       for (const child of elkGraph.children ?? []) {
@@ -221,15 +276,81 @@ export async function buildLayoutedGraph(
           y: Math.round(child.y ?? 0),
         });
       }
+
+      const rawElkEdges = (elkGraph.edges ?? []) as ElkEdgeOut[];
+      for (const e of rawElkEdges) {
+        const sec = e.sections?.[0];
+        if (!sec) continue;
+        const pts: Point2D[] = [
+          sec.startPoint,
+          ...(sec.bendPoints ?? []),
+          sec.endPoint,
+        ];
+        const lbl = e.labels?.[0];
+        const labelPos =
+          lbl && typeof lbl.x === 'number' && typeof lbl.y === 'number'
+            ? {
+                x: lbl.x + (lbl.width ?? 0) / 2,
+                y: lbl.y + (lbl.height ?? 0) / 2,
+              }
+            : undefined;
+        elkEdgeRoutes.set(e.id, { points: pts, labelPos });
+      }
     } catch {
       stateIds.forEach((id, idx) => {
         positions.set(id, {
-          x: (idx % 3) * (NODE_WIDTH + 110),
-          y: Math.floor(idx / 3) * (NODE_HEIGHT + 84),
+          x: (idx % 3) * (NODE_WIDTH + 120),
+          y: Math.floor(idx / 3) * (NODE_HEIGHT + 110),
         });
       });
     }
   }
+
+  const edges: StudioEdge[] = Array.from(groupedEdges.entries()).map(([key, group]) => {
+    const isSelfLoop = group.source === group.target;
+    const hasReverseEdge = !isSelfLoop && groupedEdges.has(`${group.target}->${group.source}`);
+    const isSimActiveSource = options.simActiveState === group.source;
+
+    const allError = group.items.every((i) => i.tone === 'error');
+    const allTimeout = group.items.every((i) => i.tone === 'timeout');
+    const hasErrorOrTimeout = group.items.some((i) => i.tone !== 'normal');
+    const baseStroke = allError
+      ? '#f43f5e'
+      : allTimeout
+        ? '#f59e0b'
+        : hasErrorOrTimeout && group.items.every((i) => i.tone !== 'normal')
+          ? '#fb7185'
+          : '#38bdf8';
+    const stroke = isSimActiveSource ? '#10b981' : baseStroke;
+
+    const routed = elkEdgeRoutes.get(key);
+
+    return {
+      id: key,
+      type: 'transitionEdge',
+      source: group.source,
+      target: group.target,
+      animated: isSimActiveSource,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        width: 16,
+        height: 16,
+        color: stroke,
+      },
+      data: {
+        sourceState: group.source,
+        targetState: group.target,
+        items: group.items,
+        stroke,
+        isSelfLoop,
+        hasReverseEdge,
+        isSimActiveSource,
+        layoutDirection: options.layoutDirection,
+        elkPoints: routed?.points,
+        elkLabelPos: routed?.labelPos,
+      },
+    };
+  });
 
   const nodes: StudioNode[] = stateIds.map((stateId) => ({
     id: stateId,
@@ -242,6 +363,7 @@ export async function buildLayoutedGraph(
       isSimActive: options.simActiveState === stateId,
       isSimVisited: options.simVisitedStates?.has(stateId) ?? false,
       issues: options.health?.nodeIssues[stateId] ?? [],
+      layoutDirection: options.layoutDirection,
     },
   }));
 

@@ -7,9 +7,18 @@ export const StateNode = memo(function StateNode({
   data,
   selected,
 }: NodeProps<StudioNode>) {
-  const { stateId, config, isInitial, isSimActive, isSimVisited, issues } = data;
+  const {
+    stateId,
+    config,
+    isInitial,
+    isSimActive,
+    isSimVisited,
+    issues,
+    layoutDirection,
+  } = data;
   const isFinal = config.type === 'final';
   const isAsync = Boolean(config.meta?.isAsync);
+  const isDown = layoutDirection === 'DOWN';
 
   const hasError = issues.some((i) => i.severity === 'error');
   const hasWarning = !hasError && issues.some((i) => i.severity === 'warning');
@@ -36,11 +45,11 @@ export const StateNode = memo(function StateNode({
 
   return (
     <div
-      className={`relative w-[236px] rounded-xl border px-3.5 py-2.5 shadow-sm transition-all duration-150 ${borderClass} ${bgClass}`}
+      className={`relative h-[104px] w-[228px] overflow-hidden rounded-xl border px-3.5 py-2.5 shadow-sm transition-all duration-150 ${borderClass} ${bgClass}`}
     >
       <Handle
         type="target"
-        position={Position.Left}
+        position={isDown ? Position.Top : Position.Left}
         className="!h-2.5 !w-2.5 !border-2 !border-white dark:!border-slate-950 !bg-cyan-500"
       />
 
@@ -55,7 +64,7 @@ export const StateNode = memo(function StateNode({
               <Play className="h-2.5 w-2.5 fill-current" />
             </span>
           )}
-          <span className="truncate font-mono text-[13px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <span className="truncate font-mono text-[12.5px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
             {stateId}
           </span>
         </div>
@@ -83,14 +92,14 @@ export const StateNode = memo(function StateNode({
       </div>
 
       {/* Description */}
-      <p className="mt-1.5 line-clamp-2 min-h-[30px] text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+      <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
         {config.description || (isFinal ? '流程终态节点' : '点击编辑节点描述与流转')}
       </p>
 
       {/* Bottom status / health indicator */}
       {issues.length > 0 && (
         <div
-          className={`mt-2 flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium ${
+          className={`mt-1.5 flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
             hasError
               ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
               : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
@@ -110,7 +119,7 @@ export const StateNode = memo(function StateNode({
         </div>
       )}
 
-      {isSimActive && (
+      {isSimActive && issues.length === 0 && (
         <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
           当前仿真激活状态
@@ -119,7 +128,7 @@ export const StateNode = memo(function StateNode({
 
       <Handle
         type="source"
-        position={Position.Right}
+        position={isDown ? Position.Bottom : Position.Right}
         className="!h-2.5 !w-2.5 !border-2 !border-white dark:!border-slate-950 !bg-indigo-500"
       />
     </div>
