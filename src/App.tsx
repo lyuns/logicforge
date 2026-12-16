@@ -47,6 +47,7 @@ import { McpSetupModal } from './components/McpSetupModal';
 import { AboutModal } from './components/AboutModal';
 
 const THEME_STORAGE_KEY = 'logicforge:theme';
+const EMPTY_VISITED_SET = new Set<string>();
 const MAX_HISTORY_STEPS = 60;
 
 function loadInitialTheme(): ThemeMode {
@@ -171,6 +172,7 @@ export function App() {
   const [simGuardValues, setSimGuardValues] = useState<Record<string, boolean>>({});
   const [simVisited, setSimVisited] = useState<Set<string>>(new Set());
   const [simLogs, setSimLogs] = useState<SimLogEntry[]>([]);
+  const [simCanStepBack, setSimCanStepBack] = useState(false);
 
   // Modals & Toast notifications
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
@@ -233,6 +235,7 @@ export function App() {
     setSimGuardValues(sb.getGuardValues());
     setSimVisited(new Set(sb.visitedStates));
     setSimLogs([...sb.logs]);
+    setSimCanStepBack(sb.canStepBack);
   }, []);
 
   const rebuildSandbox = useCallback(
@@ -246,13 +249,20 @@ export function App() {
   );
 
   useEffect(() => {
-    if (draftMachine) {
-      rebuildSandbox(draftMachine, sandboxRef.current?.getGuardValues());
+    if (!draftMachine) return;
+    if (sandboxRef.current) {
+      sandboxRef.current.syncMachineConfig(draftMachine);
+      syncSandboxUI(sandboxRef.current);
+    } else {
+      rebuildSandbox(draftMachine);
     }
+  }, [draftMachine, rebuildSandbox, syncSandboxUI]);
+
+  useEffect(() => {
     return () => {
       sandboxRef.current?.stop();
     };
-  }, [draftMachine, rebuildSandbox]);
+  }, []);
 
   const loadIdeaById = useCallback(
     async (id: string, recordNav = false) => {
@@ -674,6 +684,14 @@ export function App() {
     [syncSandboxUI],
   );
 
+  const handleSimStepBack = useCallback(() => {
+    const sb = sandboxRef.current;
+    if (!sb) return;
+    if (sb.stepBack()) {
+      syncSandboxUI(sb);
+    }
+  }, [syncSandboxUI]);
+
   const handleSimReset = () => {
     if (!draftMachine) return;
     rebuildSandbox(draftMachine, sandboxRef.current?.getGuardValues());
@@ -1051,13 +1069,15 @@ export function App() {
                 isSimulateMode={isSimulateMode}
                 simActiveState={isSimulateMode ? simState : null}
                 simDone={simDone}
-                simVisitedStates={isSimulateMode ? simVisited : new Set()}
+                simVisitedStates={isSimulateMode ? simVisited : EMPTY_VISITED_SET}
                 simEvents={simEvents}
                 simGuardValues={simGuardValues}
                 simLogs={simLogs}
+                simCanStepBack={simCanStepBack}
                 onSimToggleGuard={handleSimToggleGuard}
                 onSimSendEvent={handleSimSendEvent}
                 onSimStartFrom={handleSimStartFrom}
+                onSimStepBack={handleSimStepBack}
                 onSimReset={handleSimReset}
                 onChangeMachine={handleMachineEdit}
               />
@@ -1078,8 +1098,10 @@ export function App() {
                 simEvents={simEvents}
                 simGuardValues={simGuardValues}
                 simLogs={simLogs}
+                simCanStepBack={simCanStepBack}
                 onSimToggleGuard={handleSimToggleGuard}
                 onSimSendEvent={handleSimSendEvent}
+                onSimStepBack={handleSimStepBack}
                 onSimReset={handleSimReset}
                 snapshots={snapshots}
                 onCreateSnapshot={async (reason) => {

@@ -16,6 +16,7 @@ import {
   Save,
   Shield,
   Terminal,
+  Undo2,
 } from 'lucide-react';
 import type {
   IdeaDocument,
@@ -47,8 +48,10 @@ interface RightPanelProps {
   simEvents: AvailableEvent[];
   simGuardValues: Record<string, boolean>;
   simLogs: SimLogEntry[];
+  simCanStepBack: boolean;
   onSimToggleGuard: (guard: string, val: boolean) => void;
   onSimSendEvent: (rawEvent: string, displayLabel?: string) => void;
+  onSimStepBack: () => void;
   onSimReset: () => void;
   // Snapshots props
   snapshots: IdeaSnapshotMeta[];
@@ -73,8 +76,10 @@ export function RightPanel({
   simEvents,
   simGuardValues,
   simLogs,
+  simCanStepBack,
   onSimToggleGuard,
   onSimSendEvent,
+  onSimStepBack,
   onSimReset,
   snapshots,
   onCreateSnapshot,
@@ -327,14 +332,25 @@ export function RightPanel({
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={onSimReset}
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {t.simReset}
-            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!simCanStepBack}
+                onClick={onSimStepBack}
+                title={t.simStepBackTooltip}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onSimReset}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                {t.simReset}
+              </button>
+            </div>
           </div>
 
           {simError && (

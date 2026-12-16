@@ -51,6 +51,7 @@ export interface TransitionEdgeData extends Record<string, unknown> {
   targetState: string;
   items: BundledTransitionItem[];
   stroke: string;
+  baseStroke?: string;
   isSelfLoop: boolean;
   hasReverseEdge: boolean;
   isSimActiveSource: boolean;
@@ -463,6 +464,7 @@ export async function buildLayoutedGraph(
         targetState: group.target,
         items: group.items,
         stroke,
+        baseStroke,
         isSelfLoop,
         hasReverseEdge,
         isSimActiveSource,
@@ -477,6 +479,8 @@ export async function buildLayoutedGraph(
   const nodes: StudioNode[] = stateIds.map((stateId) => ({
     id: stateId,
     type: 'stateNode',
+    initialWidth: NODE_WIDTH,
+    initialHeight: NODE_HEIGHT,
     position: positions.get(stateId) ?? { x: 0, y: 0 },
     data: {
       stateId,

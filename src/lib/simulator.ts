@@ -50,15 +50,22 @@ export function extractActionNames(machine: StateMachineConfig): string[] {
   return Array.from(actions).sort();
 }
 
+export interface SimCheckpoint {
+  state: string;
+  visited: string[];
+  logs: SimLogEntry[];
+}
+
 /**
  * Builds and runs a genuine XState v5 actor from a local StateMachineConfig.
- * Supports toggling guard boolean evaluations in real time and recording action executions.
+ * Supports toggling guard boolean evaluations in real time, stepping backward, and recording action executions.
  */
 export class XStateSandbox {
   private machineConfig: StateMachineConfig;
   private actor: AnyActorRef | null = null;
   private guardValues: Record<string, boolean>;
   private lastFiredActions: string[] = [];
+  private historyStack: SimCheckpoint[] = [];
   public currentState: string;
   public isDone = false;
   public visitedStates: Set<string>;
@@ -75,6 +82,10 @@ export class XStateSandbox {
     this.currentState = config.initial;
     this.visitedStates = new Set([config.initial]);
     this.start();
+  }
+
+  public get canStepBack(): boolean {
+    return this.historyStack.length > 0;
   }
 
   public getGuardValues(): Record<string, boolean> {
@@ -153,20 +164,14 @@ export class XStateSandbox {
     };
   }
 
-  public start(initialOverride?: string): void {
+  private mountActorAt(startState: string): boolean {
     this.stop();
     this.error = null;
-    this.logs = [];
     this.lastFiredActions = [];
-
-    const startState =
-      initialOverride && this.machineConfig.states?.[initialOverride]
-        ? initialOverride
-        : this.machineConfig.initial;
 
     if (!this.machineConfig.states?.[startState]) {
       this.error = `初始状态 "${startState}" 不存在，无法启动 XState v5 仿真。`;
-      return;
+      return false;
     }
 
     try {
@@ -194,9 +199,22 @@ export class XStateSandbox {
       const snap = this.actor.getSnapshot();
       this.currentState = String(snap.value);
       this.isDone = snap.status === 'done';
-      this.visitedStates = new Set([this.currentState]);
+      return true;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
+      return false;
+    }
+  }
+
+  public start(initialOverride?: string): void {
+    this.logs = [];
+    this.historyStack = [];
+    const startState =
+      initialOverride && this.machineConfig.states?.[initialOverride]
+        ? initialOverride
+        : this.machineConfig.initial;
+    if (this.mountActorAt(startState)) {
+      this.visitedStates = new Set([this.currentState]);
     }
   }
 
@@ -204,14 +222,68 @@ export class XStateSandbox {
     this.start(stateId);
   }
 
+  /**
+   * Updates the underlying machine config (e.g. after editing node AI prompts/questions or metadata)
+   * while preserving the active simulation state, visited trail, logs, and step-back history
+   * whenever the machine ID matches and the active state still exists.
+   */
+  public syncMachineConfig(nextConfig: StateMachineConfig): void {
+    const sameMachine = nextConfig.id === this.machineConfig.id;
+    const activeStillExists = Boolean(nextConfig.states?.[this.currentState]);
+    const prevState = this.currentState;
+    const prevVisited = new Set(this.visitedStates);
+    const prevLogs = [...this.logs];
+    const prevHistory = [...this.historyStack];
+
+    this.machineConfig = nextConfig;
+    const nextGuards: Record<string, boolean> = {};
+    for (const name of extractGuardNames(nextConfig)) {
+      nextGuards[name] = this.guardValues[name] ?? true;
+    }
+    this.guardValues = nextGuards;
+
+    if (sameMachine && activeStillExists) {
+      if (this.mountActorAt(prevState)) {
+        this.visitedStates = prevVisited;
+        this.logs = prevLogs;
+        this.historyStack = prevHistory;
+      }
+    } else {
+      this.start();
+    }
+  }
+
+  public stepBack(): boolean {
+    const prev = this.historyStack.pop();
+    if (!prev) return false;
+    if (!this.mountActorAt(prev.state)) {
+      return false;
+    }
+    this.visitedStates = new Set(prev.visited);
+    this.logs = [...prev.logs];
+    return true;
+  }
+
   public send(event: string, displayLabel?: string): void {
     if (!this.actor || this.error) return;
     const prevState = this.currentState;
+    const checkpoint: SimCheckpoint = {
+      state: this.currentState,
+      visited: Array.from(this.visitedStates),
+      logs: [...this.logs],
+    };
     this.lastFiredActions = [];
 
     this.actor.send({ type: event });
     const snap = this.actor.getSnapshot();
     const nextState = String(snap.value);
+
+    // Record checkpoint so user can cleanly step back and explore alternate branches
+    this.historyStack.push(checkpoint);
+    if (this.historyStack.length > 60) {
+      this.historyStack.shift();
+    }
+
     this.currentState = nextState;
     this.isDone = snap.status === 'done';
     this.visitedStates.add(nextState);

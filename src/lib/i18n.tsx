@@ -187,6 +187,8 @@ export interface Translations {
   simHudCurrent: string;
   simAutoPlay: string;
   simPausePlay: string;
+  simStepBack: string;
+  simStepBackTooltip: string;
   simReset: string;
   simTrailLabel: string;
   simDoneMessage: (state: string) => string;
@@ -437,6 +439,8 @@ const ZH_CN: Translations = {
   simHudCurrent: '当前',
   simAutoPlay: '一键演示主流程',
   simPausePlay: '暂停演示',
+  simStepBack: '返回上一步',
+  simStepBackTooltip: '退回到上一个仿真状态，尝试其他分支',
   simReset: '重来',
   simTrailLabel: '已走路径：',
   simDoneMessage: (state) => `已到达终态「${state}」，本轮闭环推演完成！`,
@@ -709,6 +713,8 @@ const YUE: Translations = {
   simHudCurrent: '而家喺',
   simAutoPlay: '一鍵示範主流程',
   simPausePlay: '暫停示範',
+  simStepBack: '返上一步',
+  simStepBackTooltip: '退返上一個仿真狀態，試下其他分支',
   simReset: '重來',
   simTrailLabel: '行過路徑：',
   simDoneMessage: (state) => `已經去到終態「${state}」，呢轉閉環推演搞掂！`,
@@ -981,6 +987,8 @@ const EN: Translations = {
   simHudCurrent: 'Active',
   simAutoPlay: 'Auto-Play Happy Path',
   simPausePlay: 'Pause Demo',
+  simStepBack: 'Step Back',
+  simStepBackTooltip: 'Return to previous simulated state to test another branch',
   simReset: 'Reset',
   simTrailLabel: 'Path:',
   simDoneMessage: (state) => `Reached terminal state "${state}" — simulation complete!`,
