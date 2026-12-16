@@ -167,13 +167,15 @@ pub struct NodePosition {
     pub y: f64,
 }
 
-/// Domain metadata attached to a state node (used by static analyzer & canvas badges).
+/// Domain metadata attached to a state node (used by static analyzer, AI prompts & canvas badges).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StateMeta {
     #[serde(default, rename = "isAsync")]
     pub is_async: bool,
     #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, rename = "aiPrompt", skip_serializing_if = "Option::is_none")]
+    pub ai_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<NodePosition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

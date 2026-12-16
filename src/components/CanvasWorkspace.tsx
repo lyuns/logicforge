@@ -724,32 +724,51 @@ function CanvasInner({
     });
   }, [edges, focusStateId, focusEdgeId, labelDensity]);
 
+  const handleUpdateNodeAiPrompt = useCallback(
+    (stateId: string, aiPrompt: string) => {
+      const next = structuredClone(machine);
+      const st = next.states[stateId];
+      if (!st) return;
+      const trimmed = aiPrompt.trim();
+      st.meta = { ...(st.meta ?? {}) };
+      if (trimmed) {
+        st.meta.aiPrompt = trimmed;
+      } else {
+        delete st.meta.aiPrompt;
+      }
+      onChangeMachine(next);
+    },
+    [machine, onChangeMachine],
+  );
+
   const displayNodes = useMemo(() => {
     const hasFocus = Boolean(focusStateId || focusEdgeId);
-    if (!hasFocus) return nodes;
     const activeSet = new Set<string>();
-    if (focusStateId) {
-      activeSet.add(focusStateId);
-      for (const e of edges) {
-        if (e.source === focusStateId) activeSet.add(e.target);
-        if (e.target === focusStateId) activeSet.add(e.source);
+    if (hasFocus) {
+      if (focusStateId) {
+        activeSet.add(focusStateId);
+        for (const e of edges) {
+          if (e.source === focusStateId) activeSet.add(e.target);
+          if (e.target === focusStateId) activeSet.add(e.source);
+        }
       }
-    }
-    if (focusEdgeId) {
-      const edge = edges.find((e) => e.id === focusEdgeId);
-      if (edge) {
-        activeSet.add(edge.source);
-        activeSet.add(edge.target);
+      if (focusEdgeId) {
+        const edge = edges.find((e) => e.id === focusEdgeId);
+        if (edge) {
+          activeSet.add(edge.source);
+          activeSet.add(edge.target);
+        }
       }
     }
     return nodes.map((n) => ({
       ...n,
       data: {
         ...n.data,
-        isDimmed: !activeSet.has(n.id),
+        isDimmed: hasFocus ? !activeSet.has(n.id) : false,
+        onUpdateAiPrompt: handleUpdateNodeAiPrompt,
       },
     }));
-  }, [nodes, edges, focusStateId, focusEdgeId]);
+  }, [nodes, edges, focusStateId, focusEdgeId, handleUpdateNodeAiPrompt]);
 
   const handleEdgeClick: EdgeMouseHandler<StudioEdge> = (_e, edge) => {
     // In Simulation Mode, clicking an outgoing edge from the active state directly fires that transition!
@@ -997,7 +1016,7 @@ function CanvasInner({
 
       {/* Full No-JSON Visual Node Inspector */}
       {selectedStateId && selectedNodeConfig && (
-        <div className="absolute right-3 top-14 z-30 max-h-[75%] w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white/98 p-3.5 shadow-2xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/98">
+        <div className="absolute right-3 top-14 z-30 max-h-[82%] w-[348px] overflow-y-auto rounded-xl border border-slate-200 bg-white/98 p-4 shadow-2xl backdrop-blur dark:border-slate-800 dark:bg-slate-900/98">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               {t.nodeInspectorHeading}
@@ -1087,14 +1106,38 @@ function CanvasInner({
             <div>
               <span className="mb-1 block text-slate-500 dark:text-slate-400">{t.nodeDescLabel}</span>
               <textarea
-                rows={2}
+                rows={4}
                 value={selectedNodeConfig.description ?? ''}
                 onChange={(e) =>
                   updateSelectedNode((n) => {
                     n.description = e.target.value;
                   })
                 }
-                className="w-full resize-none rounded-md border border-slate-200 bg-slate-50 p-2 text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
+                className="min-h-[96px] w-full resize-y rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs leading-relaxed outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <span className="mb-1 flex items-center gap-1 text-violet-600 dark:text-violet-400">
+                <Sparkles className="h-3 w-3" />
+                {t.nodeAiPromptLabel}
+              </span>
+              <textarea
+                rows={3}
+                value={selectedNodeConfig.meta?.aiPrompt ?? ''}
+                onChange={(e) =>
+                  updateSelectedNode((n) => {
+                    const val = e.target.value;
+                    n.meta = { ...(n.meta ?? {}) };
+                    if (val.trim().length > 0) {
+                      n.meta.aiPrompt = val;
+                    } else {
+                      delete n.meta.aiPrompt;
+                    }
+                  })
+                }
+                placeholder={t.nodeAiPromptPlaceholder}
+                className="min-h-[74px] w-full resize-y rounded-lg border border-violet-500/30 bg-violet-500/5 p-2.5 text-xs leading-relaxed outline-none focus:border-violet-500 dark:border-violet-500/30 dark:bg-violet-950/30 dark:text-violet-100"
               />
             </div>
 

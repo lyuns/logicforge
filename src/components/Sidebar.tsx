@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   Bot,
   FileText,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RotateCcw,
   Search,
@@ -16,6 +18,8 @@ import type { RuntimeMode } from '../lib/environment';
 
 interface SidebarProps {
   mode: RuntimeMode;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   ideas: IdeaSummary[];
   activeId: string | null;
   rawIdea: string;
@@ -31,6 +35,8 @@ interface SidebarProps {
 
 export function Sidebar({
   mode,
+  collapsed,
+  onToggleCollapse,
   ideas,
   activeId,
   rawIdea,
@@ -67,11 +73,45 @@ export function Sidebar({
     setShowNewMenu(false);
   };
 
+  if (collapsed) {
+    return (
+      <aside className="flex h-full w-11 shrink-0 flex-col items-center border-r border-slate-200 bg-slate-50/90 py-2.5 transition-all dark:border-slate-800/80 dark:bg-slate-950">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title={`${t.toggleLeftPanelExpand} (Cmd/Ctrl+B)`}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+        >
+          <PanelLeftOpen className="h-4 w-4" />
+        </button>
+
+        <div className="my-2 h-px w-5 bg-slate-200 dark:bg-slate-800" />
+
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title={t.sidebarTitle}
+          className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-200/70 font-mono text-[10px] font-semibold text-slate-600 transition hover:bg-cyan-500/20 hover:text-cyan-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:text-cyan-300"
+        >
+          {ideas.length}
+        </button>
+      </aside>
+    );
+  }
+
   return (
-    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 dark:border-slate-800/80 dark:bg-slate-950">
-      {/* Top header: Library + New button */}
-      <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2.5 dark:border-slate-800/80">
+    <aside className="flex h-full w-[264px] shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 transition-all dark:border-slate-800/80 dark:bg-slate-950">
+      {/* Top header: Library + New button + Claude Desktop style collapse toggle */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2.5 dark:border-slate-800/80">
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title={`${t.toggleLeftPanelCollapse} (Cmd/Ctrl+B)`}
+            className="rounded-md p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            <PanelLeftClose className="h-3.5 w-3.5" />
+          </button>
           <span className="text-xs font-semibold tracking-wide text-slate-700 dark:text-slate-300">
             {t.sidebarTitle}
           </span>
@@ -248,7 +288,7 @@ export function Sidebar({
 
       {/* Bottom pane: Title + Raw Idea Markdown Editor */}
       {activeId && (
-        <div className="flex h-[240px] shrink-0 flex-col border-t border-slate-200 bg-white/80 dark:border-slate-800/80 dark:bg-slate-900/40">
+        <div className="flex h-[270px] shrink-0 flex-col border-t border-slate-200 bg-white/80 dark:border-slate-800/80 dark:bg-slate-900/40">
           <div className="flex items-center gap-1.5 border-b border-slate-200 px-3 py-2 dark:border-slate-800/80">
             <FileText className="h-3.5 w-3.5 text-cyan-500" />
             <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">

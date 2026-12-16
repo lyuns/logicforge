@@ -11,8 +11,8 @@ import { normalizeActions, normalizeTransitionList } from '../types';
 
 const elk = new ELK();
 
-export const NODE_WIDTH = 204;
-export const NODE_HEIGHT = 76;
+export const NODE_WIDTH = 216;
+export const NODE_HEIGHT = 104;
 
 export type LayoutDirection = 'DOWN' | 'RIGHT';
 export type LabelDensity = 'full' | 'compact' | 'focus';
@@ -26,6 +26,7 @@ export interface StateNodeData extends Record<string, unknown> {
   issues: HealthIssue[];
   layoutDirection: LayoutDirection;
   isDimmed?: boolean;
+  onUpdateAiPrompt?: (stateId: string, aiPrompt: string) => void;
 }
 
 export interface BundledTransitionItem {

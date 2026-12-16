@@ -20,6 +20,7 @@ export interface NodePosition {
 export interface StateMeta {
   isAsync?: boolean;
   timeoutMs?: number;
+  aiPrompt?: string;
   position?: NodePosition;
   tags?: string[];
   [key: string]: unknown;

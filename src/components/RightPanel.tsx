@@ -9,6 +9,8 @@ import {
   FileCode,
   GitCompare,
   History,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   RotateCcw,
   Save,
@@ -30,6 +32,8 @@ export type RightTab = 'json' | 'simulate' | 'history' | 'codegen';
 
 interface RightPanelProps {
   theme: ThemeMode;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   activeTab: RightTab;
   onChangeTab: (tab: RightTab) => void;
   idea: IdeaDocument;
@@ -55,6 +59,8 @@ interface RightPanelProps {
 
 export function RightPanel({
   theme,
+  collapsed,
+  onToggleCollapse,
   activeTab,
   onChangeTab,
   idea,
@@ -125,6 +131,7 @@ export function RightPanel({
     const md = formatClaudeFeedbackMarkdown(idea, effectiveBaseline, machine, {
       header: t.diffMdHeader,
       sectionDiff: t.diffMdSectionDiff,
+      sectionAiPrompts: t.diffMdSectionAiPrompts,
       sectionJson: t.diffMdSectionJson,
       noChanges: t.diffMdNoChanges,
     });
@@ -176,36 +183,91 @@ export function RightPanel({
     { id: 'codegen', label: t.tabCodegen, icon: <Code2 className="h-3.5 w-3.5" /> },
   ];
 
-  return (
-    <aside className="flex h-full w-[360px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800/80 dark:bg-slate-950">
-      {/* Tab bar */}
-      <div className="flex items-center border-b border-slate-200 px-2 pt-1.5 dark:border-slate-800/80">
+  if (collapsed) {
+    return (
+      <aside className="flex h-full w-11 shrink-0 flex-col items-center gap-1.5 border-l border-slate-200 bg-white py-2.5 transition-all dark:border-slate-800/80 dark:bg-slate-950">
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title={`${t.toggleRightPanelExpand} (Cmd/Ctrl+J)`}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+        >
+          <PanelRightOpen className="h-4 w-4" />
+        </button>
+
+        <div className="my-1 h-px w-5 bg-slate-200 dark:bg-slate-800" />
+
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
-              onClick={() => onChangeTab(tab.id)}
-              className={`relative flex items-center gap-1.5 rounded-t-lg px-3 py-2 text-xs font-medium transition ${
+              onClick={() => {
+                onChangeTab(tab.id);
+                onToggleCollapse();
+              }}
+              title={tab.label}
+              className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition ${
                 active
-                  ? 'text-cyan-600 dark:text-cyan-400'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                  ? 'bg-cyan-500/15 text-cyan-600 dark:text-cyan-400'
+                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'
               }`}
             >
               {tab.icon}
-              <span>{tab.label}</span>
               {tab.badge !== undefined && (
-                <span className="rounded-full bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[10px] text-cyan-600 dark:text-cyan-400">
+                <span className="absolute -right-0.5 -top-0.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-cyan-500 px-0.5 font-mono text-[9px] font-bold text-slate-950">
                   {tab.badge}
                 </span>
-              )}
-              {active && (
-                <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-cyan-500" />
               )}
             </button>
           );
         })}
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="flex h-full w-[368px] shrink-0 flex-col border-l border-slate-200 bg-white transition-all dark:border-slate-800/80 dark:bg-slate-950">
+      {/* Tab bar + Claude Desktop style collapse button */}
+      <div className="flex items-center justify-between border-b border-slate-200 px-2 pt-1.5 dark:border-slate-800/80">
+        <div className="flex items-center">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onChangeTab(tab.id)}
+                className={`relative flex items-center gap-1.5 rounded-t-lg px-2.5 py-2 text-xs font-medium transition ${
+                  active
+                    ? 'text-cyan-600 dark:text-cyan-400'
+                    : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+                {tab.badge !== undefined && (
+                  <span className="rounded-full bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[10px] text-cyan-600 dark:text-cyan-400">
+                    {tab.badge}
+                  </span>
+                )}
+                {active && (
+                  <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-cyan-500" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          title={`${t.toggleRightPanelCollapse} (Cmd/Ctrl+J)`}
+          className="mb-1 rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+        >
+          <PanelRightClose className="h-3.5 w-3.5" />
+        </button>
       </div>
 
       {/* Tab 1: Monaco Live Bidirectional JSON Editor */}

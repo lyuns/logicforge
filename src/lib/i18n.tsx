@@ -160,6 +160,10 @@ export interface Translations {
   nodeAsyncLabel: string;
   nodeInitialLabel: string;
   nodeDescLabel: string;
+  nodeAiPromptLabel: string;
+  nodeAiPromptPlaceholder: string;
+  nodeInlinePromptPlaceholder: string;
+  diffMdSectionAiPrompts: string;
   nodeAddTransitionHeading: string;
   nodeInlineEventPlaceholder: string;
   nodeInlineGuardPlaceholder: string;
@@ -376,6 +380,10 @@ const ZH_CN: Translations = {
   nodeAsyncLabel: '异步状态 (isAsync)',
   nodeInitialLabel: '设为初始状态',
   nodeDescLabel: '业务含义描述',
+  nodeAiPromptLabel: '给 AI 的节点提示词备注 (meta.aiPrompt)',
+  nodeAiPromptPlaceholder: '写下给 Codex / Claude 的具体要求（如：超时必须幂等查单、失败需上报监控告警）...',
+  nodeInlinePromptPlaceholder: '给 AI 备注提示词...',
+  diffMdSectionAiPrompts: '### 节点 AI 提示词备注',
   nodeAddTransitionHeading: '+ 添加出边事件（或直接拖拽连线）',
   nodeInlineEventPlaceholder: '事件名，如 SUBMIT / TIMEOUT',
   nodeInlineGuardPlaceholder: 'Guard(可选)',
@@ -611,6 +619,10 @@ const YUE: Translations = {
   nodeAsyncLabel: '非同步狀態 (isAsync)',
   nodeInitialLabel: '設做初始狀態',
   nodeDescLabel: '業務含義描述',
+  nodeAiPromptLabel: '畀 AI 嘅節點提示詞備註 (meta.aiPrompt)',
+  nodeAiPromptPlaceholder: '寫低畀 Codex / Claude 嘅具體要求（例如：超時一定要冪等查單、失敗要發告警）...',
+  nodeInlinePromptPlaceholder: '畀 AI 寫備註提示詞...',
+  diffMdSectionAiPrompts: '### 節點 AI 提示詞備註',
   nodeAddTransitionHeading: '+ 加條出邊事件（或者直接拉線）',
   nodeInlineEventPlaceholder: '事件名，例如 SUBMIT / TIMEOUT',
   nodeInlineGuardPlaceholder: 'Guard(可選)',
@@ -845,7 +857,11 @@ const EN: Translations = {
   nodeTypeFinal: 'final (terminal)',
   nodeAsyncLabel: 'Async state (isAsync)',
   nodeInitialLabel: 'Set as initial state',
-  nodeDescLabel: 'Description',
+  nodeDescLabel: 'Business Description',
+  nodeAiPromptLabel: 'AI Prompt Note (meta.aiPrompt)',
+  nodeAiPromptPlaceholder: 'Leave instructions for Codex / Claude (e.g. must reconcile idempotently on timeout, emit metrics)...',
+  nodeInlinePromptPlaceholder: 'AI prompt note...',
+  diffMdSectionAiPrompts: '### Node AI Prompt Notes',
   nodeAddTransitionHeading: '+ Add Outgoing Event (or drag handle)',
   nodeInlineEventPlaceholder: 'Event name, e.g. SUBMIT / TIMEOUT',
   nodeInlineGuardPlaceholder: 'Guard (opt)',

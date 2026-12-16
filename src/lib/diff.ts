@@ -78,6 +78,17 @@ export function computeMachineDiff(
       });
     }
 
+    if ((bNode.meta?.aiPrompt ?? '') !== (cNode.meta?.aiPrompt ?? '')) {
+      const nextPrompt = cNode.meta?.aiPrompt?.trim();
+      items.push({
+        kind: nextPrompt ? 'modified' : 'removed',
+        path: `states.${id}.meta.aiPrompt`,
+        detail: nextPrompt
+          ? `状态 "${id}" AI 提示词备注更新为: "${nextPrompt}"`
+          : `清空了状态 "${id}" 的 AI 提示词备注`,
+      });
+    }
+
     // Compare `on` transitions
     const bEvents = new Set(Object.keys(bNode.on ?? {}));
     const cEvents = new Set(Object.keys(cNode.on ?? {}));
@@ -128,12 +139,13 @@ export function computeMachineDiff(
 export interface DiffFormatStrings {
   header: (id: string, title: string) => string;
   sectionDiff: string;
+  sectionAiPrompts?: string;
   sectionJson: string;
   noChanges: string;
 }
 
 /**
- * Formats the Diff + final JSON as a concise Markdown block ready to paste back into Codex / Claude.
+ * Formats the Diff + node AI prompt notes + final JSON as a concise Markdown block ready to paste back into Codex / Claude.
  */
 export function formatClaudeFeedbackMarkdown(
   idea: IdeaDocument,
@@ -152,17 +164,34 @@ export function formatClaudeFeedbackMarkdown(
           })
           .join('\n');
 
-  return [
+  const promptEntries = Object.entries(current.states ?? {})
+    .map(([stateId, node]) => ({ stateId, prompt: node.meta?.aiPrompt?.trim() ?? '' }))
+    .filter((entry) => entry.prompt.length > 0);
+
+  const lines = [
     strings
       ? strings.header(idea.id, idea.title)
       : `I updated idea \`${idea.id}\` (${idea.title}) in **LogicForge**. Please review these changes and continue:`,
     '',
     strings?.sectionDiff ?? '### Manual Diff',
     diffSection,
+  ];
+
+  if (promptEntries.length > 0) {
+    lines.push(
+      '',
+      strings?.sectionAiPrompts ?? '### Node AI Prompt Notes',
+      ...promptEntries.map((e) => `- **\`${e.stateId}\`**: ${e.prompt}`),
+    );
+  }
+
+  lines.push(
     '',
     strings?.sectionJson ?? '### Final State Machine JSON',
     '```json',
     JSON.stringify(current, null, 2),
     '```',
-  ].join('\n');
+  );
+
+  return lines.join('\n');
 }

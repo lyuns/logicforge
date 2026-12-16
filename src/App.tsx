@@ -545,6 +545,14 @@ export function App() {
       } else if (key === 'm' && e.shiftKey) {
         e.preventDefault();
         setRightTab((prev) => (prev === 'simulate' ? 'json' : 'simulate'));
+      } else if (key === 'b' && !e.shiftKey) {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        setLeftPanelOpen((v) => !v);
+      } else if (key === 'j' && !e.shiftKey) {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        setRightPanelOpen((v) => !v);
       }
     };
 
@@ -675,6 +683,7 @@ export function App() {
     const md = formatClaudeFeedbackMarkdown(activeDoc, baselineMachine, draftMachine, {
       header: t.diffMdHeader,
       sectionDiff: t.diffMdSectionDiff,
+      sectionAiPrompts: t.diffMdSectionAiPrompts,
       sectionJson: t.diffMdSectionJson,
       noChanges: t.diffMdNoChanges,
     });
@@ -1005,22 +1014,22 @@ export function App() {
         />
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {leftPanelOpen && (
-            <Sidebar
-              mode={envAdapter.mode}
-              ideas={ideas}
-              activeId={activeDoc?.id ?? null}
-              title={draftTitle}
-              rawIdea={draftRawIdea}
-              onSelect={(id) => void loadIdeaById(id, true)}
-              onCreateBlank={(titleVal) => void handleCreateBlank(titleVal)}
-              onCreateFromTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
-              onDelete={(id) => void handleDeleteIdea(id)}
-              onChangeTitle={handleTitleEdit}
-              onChangeRawIdea={handleRawIdeaEdit}
-              onResetDemos={envAdapter.mode === 'web' ? () => void handleResetDemos() : undefined}
-            />
-          )}
+          <Sidebar
+            mode={envAdapter.mode}
+            collapsed={!leftPanelOpen}
+            onToggleCollapse={() => setLeftPanelOpen((v) => !v)}
+            ideas={ideas}
+            activeId={activeDoc?.id ?? null}
+            title={draftTitle}
+            rawIdea={draftRawIdea}
+            onSelect={(id) => void loadIdeaById(id, true)}
+            onCreateBlank={(titleVal) => void handleCreateBlank(titleVal)}
+            onCreateFromTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
+            onDelete={(id) => void handleDeleteIdea(id)}
+            onChangeTitle={handleTitleEdit}
+            onChangeRawIdea={handleRawIdeaEdit}
+            onResetDemos={envAdapter.mode === 'web' ? () => void handleResetDemos() : undefined}
+          />
 
           {activeDoc && draftMachine && baselineMachine ? (
             <>
@@ -1039,55 +1048,55 @@ export function App() {
                 onChangeMachine={handleMachineEdit}
               />
 
-              {rightPanelOpen && (
-                <RightPanel
-                  theme={theme}
-                  activeTab={rightTab}
-                  onChangeTab={setRightTab}
-                  idea={activeDoc}
-                  baselineMachine={baselineMachine}
-                  machine={draftMachine}
-                  onChangeMachine={handleMachineEdit}
-                  simState={simState}
-                  simDone={simDone}
-                  simError={simError}
-                  simEvents={simEvents}
-                  simGuardValues={simGuardValues}
-                  simLogs={simLogs}
-                  onSimToggleGuard={handleSimToggleGuard}
-                  onSimSendEvent={handleSimSendEvent}
-                  onSimReset={handleSimReset}
-                  snapshots={snapshots}
-                  onCreateSnapshot={async (reason) => {
-                    await envAdapter.createSnapshot(activeDoc.id, reason);
-                    const snaps = await envAdapter.listSnapshots(activeDoc.id);
-                    setSnapshots(snaps);
-                    showToast(t.toastSnapshotCreated, 'success');
-                  }}
-                  onCompareSnapshot={async (snapshotId) => {
-                    const snap = await envAdapter.getSnapshot(activeDoc.id, snapshotId);
-                    return snap.document.machine;
-                  }}
-                  onRestoreSnapshot={async (snapshotId) => {
-                    const restored = await envAdapter.restoreSnapshot(activeDoc.id, snapshotId);
-                    setActiveDoc(restored.idea);
-                    setBaselineMachine(structuredClone(restored.idea.machine));
-                    dispatchHistory({
-                      type: 'RESET',
-                      snapshot: {
-                        title: restored.idea.title,
-                        rawIdea: restored.idea.rawIdea,
-                        machine: restored.idea.machine,
-                      },
-                    });
-                    setHealth(restored.health);
-                    setDirty(false);
-                    const snaps = await envAdapter.listSnapshots(activeDoc.id);
-                    setSnapshots(snaps);
-                    showToast(t.toastSnapshotRestored, 'success');
-                  }}
-                />
-              )}
+              <RightPanel
+                theme={theme}
+                collapsed={!rightPanelOpen}
+                onToggleCollapse={() => setRightPanelOpen((v) => !v)}
+                activeTab={rightTab}
+                onChangeTab={setRightTab}
+                idea={activeDoc}
+                baselineMachine={baselineMachine}
+                machine={draftMachine}
+                onChangeMachine={handleMachineEdit}
+                simState={simState}
+                simDone={simDone}
+                simError={simError}
+                simEvents={simEvents}
+                simGuardValues={simGuardValues}
+                simLogs={simLogs}
+                onSimToggleGuard={handleSimToggleGuard}
+                onSimSendEvent={handleSimSendEvent}
+                onSimReset={handleSimReset}
+                snapshots={snapshots}
+                onCreateSnapshot={async (reason) => {
+                  await envAdapter.createSnapshot(activeDoc.id, reason);
+                  const snaps = await envAdapter.listSnapshots(activeDoc.id);
+                  setSnapshots(snaps);
+                  showToast(t.toastSnapshotCreated, 'success');
+                }}
+                onCompareSnapshot={async (snapshotId) => {
+                  const snap = await envAdapter.getSnapshot(activeDoc.id, snapshotId);
+                  return snap.document.machine;
+                }}
+                onRestoreSnapshot={async (snapshotId) => {
+                  const restored = await envAdapter.restoreSnapshot(activeDoc.id, snapshotId);
+                  setActiveDoc(restored.idea);
+                  setBaselineMachine(structuredClone(restored.idea.machine));
+                  dispatchHistory({
+                    type: 'RESET',
+                    snapshot: {
+                      title: restored.idea.title,
+                      rawIdea: restored.idea.rawIdea,
+                      machine: restored.idea.machine,
+                    },
+                  });
+                  setHealth(restored.health);
+                  setDirty(false);
+                  const snaps = await envAdapter.listSnapshots(activeDoc.id);
+                  setSnapshots(snaps);
+                  showToast(t.toastSnapshotRestored, 'success');
+                }}
+              />
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-400">
