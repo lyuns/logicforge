@@ -66,6 +66,12 @@ export interface Translations {
   toggleRightPanelExpand: string;
   undoTooltip: string;
   redoTooltip: string;
+  navBackTooltip: string;
+  navForwardTooltip: string;
+  undoBtnAction: string;
+  toastUndone: string;
+  toastRedone: string;
+  toastIdeaRestored: (id: string) => string;
   save: string;
   saveTooltip: string;
   syncToAi: string;
@@ -279,7 +285,13 @@ const ZH_CN: Translations = {
   toggleRightPanelCollapse: '收起右侧编辑器/仿真面板',
   toggleRightPanelExpand: '展开右侧编辑器/仿真面板',
   undoTooltip: '撤销 (Cmd/Ctrl+Z)',
-  redoTooltip: '重做 (Cmd/Ctrl+Shift+Z)',
+  redoTooltip: '重做 (Cmd/Ctrl+Shift+Z / Ctrl+Y)',
+  navBackTooltip: '后退到上一个思路 (Alt+← / Cmd+[)',
+  navForwardTooltip: '前进到下一个思路 (Alt+→ / Cmd+])',
+  undoBtnAction: '撤销',
+  toastUndone: '已撤销上一步修改',
+  toastRedone: '已重做修改',
+  toastIdeaRestored: (id) => `已恢复误删的思路 ${id}`,
   save: '保存',
   saveTooltip: '保存更改并自动归档快照 (Cmd/Ctrl+S)',
   syncToAi: '同步给 AI',
@@ -508,7 +520,13 @@ const YUE: Translations = {
   toggleRightPanelCollapse: '收埋右邊編輯/仿真面板',
   toggleRightPanelExpand: '打開右邊編輯/仿真面板',
   undoTooltip: '復原 (Cmd/Ctrl+Z)',
-  redoTooltip: '重做 (Cmd/Ctrl+Shift+Z)',
+  redoTooltip: '重做 (Cmd/Ctrl+Shift+Z / Ctrl+Y)',
+  navBackTooltip: '返去上一個思路 (Alt+← / Cmd+[)',
+  navForwardTooltip: '去下一個思路 (Alt+→ / Cmd+])',
+  undoBtnAction: '復原',
+  toastUndone: '已經復原上一步改動',
+  toastRedone: '已經重做改動',
+  toastIdeaRestored: (id) => `已經救返誤刪嘅思路 ${id}`,
   save: '儲存',
   saveTooltip: '儲存改動並自動備份快照 (Cmd/Ctrl+S)',
   syncToAi: '同步畀 AI',
@@ -737,7 +755,13 @@ const EN: Translations = {
   toggleRightPanelCollapse: 'Collapse Inspector Panel',
   toggleRightPanelExpand: 'Expand Inspector Panel',
   undoTooltip: 'Undo (Cmd/Ctrl+Z)',
-  redoTooltip: 'Redo (Cmd/Ctrl+Shift+Z)',
+  redoTooltip: 'Redo (Cmd/Ctrl+Shift+Z / Ctrl+Y)',
+  navBackTooltip: 'Previous Idea (Alt+← / Cmd+[)',
+  navForwardTooltip: 'Next Idea (Alt+→ / Cmd+])',
+  undoBtnAction: 'Undo',
+  toastUndone: 'Undid last change',
+  toastRedone: 'Redid change',
+  toastIdeaRestored: (id) => `Restored deleted idea ${id}`,
   save: 'Save',
   saveTooltip: 'Save changes & snapshot (Cmd/Ctrl+S)',
   syncToAi: 'Sync to AI',

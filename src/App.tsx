@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   Bot,
   Check,
   Coffee,
@@ -45,6 +47,7 @@ import { McpSetupModal } from './components/McpSetupModal';
 import { AboutModal } from './components/AboutModal';
 
 const THEME_STORAGE_KEY = 'logicforge:theme';
+const MAX_HISTORY_STEPS = 60;
 
 function loadInitialTheme(): ThemeMode {
   try {
@@ -56,10 +59,73 @@ function loadInitialTheme(): ThemeMode {
   return 'dark';
 }
 
+interface EditorSnapshot {
+  title: string;
+  rawIdea: string;
+  machine: StateMachineConfig;
+}
+
+interface HistoryState {
+  past: EditorSnapshot[];
+  present: EditorSnapshot | null;
+  future: EditorSnapshot[];
+}
+
+type HistoryAction =
+  | { type: 'RESET'; snapshot: EditorSnapshot | null }
+  | { type: 'COMMIT'; snapshot: EditorSnapshot }
+  | { type: 'UNDO' }
+  | { type: 'REDO' };
+
+function historyReducer(state: HistoryState, action: HistoryAction): HistoryState {
+  switch (action.type) {
+    case 'RESET':
+      return {
+        past: [],
+        present: action.snapshot ? structuredClone(action.snapshot) : null,
+        future: [],
+      };
+    case 'COMMIT': {
+      if (!state.present) {
+        return {
+          past: [],
+          present: structuredClone(action.snapshot),
+          future: [],
+        };
+      }
+      return {
+        past: [...state.past.slice(-(MAX_HISTORY_STEPS - 1)), structuredClone(state.present)],
+        present: structuredClone(action.snapshot),
+        future: [],
+      };
+    }
+    case 'UNDO': {
+      if (state.past.length === 0 || !state.present) return state;
+      const previous = state.past[state.past.length - 1]!;
+      return {
+        past: state.past.slice(0, -1),
+        present: previous,
+        future: [structuredClone(state.present), ...state.future.slice(0, MAX_HISTORY_STEPS - 1)],
+      };
+    }
+    case 'REDO': {
+      if (state.future.length === 0 || !state.present) return state;
+      const next = state.future[0]!;
+      return {
+        past: [...state.past.slice(-(MAX_HISTORY_STEPS - 1)), structuredClone(state.present)],
+        present: next,
+        future: state.future.slice(1),
+      };
+    }
+  }
+}
+
 interface ToastMessage {
   id: number;
   text: string;
   tone: 'info' | 'mcp' | 'success' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export function App() {
@@ -72,16 +138,29 @@ export function App() {
   const [ideas, setIdeas] = useState<IdeaSummary[]>([]);
   const [activeDoc, setActiveDoc] = useState<IdeaDocument | null>(null);
   const [baselineMachine, setBaselineMachine] = useState<StateMachineConfig | null>(null);
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftRawIdea, setDraftRawIdea] = useState('');
-  const [draftMachine, setDraftMachine] = useState<StateMachineConfig | null>(null);
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [snapshots, setSnapshots] = useState<IdeaSnapshotMeta[]>([]);
   const [dirty, setDirty] = useState(false);
 
-  // Undo / Redo history stacks for the active machine
-  const [undoStack, setUndoStack] = useState<StateMachineConfig[]>([]);
-  const [redoStack, setRedoStack] = useState<StateMachineConfig[]>([]);
+  // StrictMode-safe atomic Undo/Redo history for active idea (title + rawIdea + machine)
+  const [history, dispatchHistory] = useReducer(historyReducer, {
+    past: [],
+    present: null,
+    future: [],
+  });
+
+  const draftTitle = history.present?.title ?? '';
+  const draftRawIdea = history.present?.rawIdea ?? '';
+  const draftMachine = history.present?.machine ?? null;
+
+  // Deleted ideas trash stack so accidental sidebar deletion is 100% recoverable with Cmd/Ctrl+Z
+  const [deletedIdeas, setDeletedIdeas] = useState<IdeaDocument[]>([]);
+  const deletedIdeasRef = useRef<IdeaDocument[]>([]);
+  deletedIdeasRef.current = deletedIdeas;
+
+  // Idea navigation Back / Forward stacks (Alt+Left/Right or Cmd+[/])
+  const [navBack, setNavBack] = useState<string[]>([]);
+  const [navForward, setNavForward] = useState<string[]>([]);
 
   // Live XState v5 Sandbox state
   const sandboxRef = useRef<XStateSandbox | null>(null);
@@ -102,16 +181,33 @@ export function App() {
   const [mcpPulse, setMcpPulse] = useState(false);
   const [copiedAiSync, setCopiedAiSync] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+
   const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeDoc?.id ?? null;
 
-  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
-    const id = Date.now();
-    setToast({ id, text, tone });
-    setTimeout(() => {
-      setToast((curr) => (curr?.id === id ? null : curr));
-    }, 3400);
-  }, []);
+  const historyRef = useRef(history);
+  historyRef.current = history;
+
+  const showToast = useCallback(
+    (
+      text: string,
+      tone: ToastMessage['tone'] = 'info',
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number },
+    ) => {
+      const id = Date.now() + Math.random();
+      setToast({
+        id,
+        text,
+        tone,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      });
+      setTimeout(() => {
+        setToast((curr) => (curr?.id === id ? null : curr));
+      }, options?.durationMs ?? 3600);
+    },
+    [],
+  );
 
   // Apply Dark/Light theme class on <html>
   useEffect(() => {
@@ -158,20 +254,31 @@ export function App() {
     };
   }, [draftMachine, rebuildSandbox]);
 
-  const loadIdeaById = useCallback(async (id: string) => {
-    const res = await envAdapter.getIdea(id);
-    setActiveDoc(res.idea);
-    setBaselineMachine(structuredClone(res.idea.machine));
-    setDraftTitle(res.idea.title);
-    setDraftRawIdea(res.idea.rawIdea);
-    setDraftMachine(structuredClone(res.idea.machine));
-    setHealth(res.health);
-    setUndoStack([]);
-    setRedoStack([]);
-    setDirty(false);
-    const snaps = await envAdapter.listSnapshots(id).catch(() => []);
-    setSnapshots(snaps);
-  }, []);
+  const loadIdeaById = useCallback(
+    async (id: string, recordNav = false) => {
+      const prevId = activeIdRef.current;
+      if (recordNav && prevId && prevId !== id) {
+        setNavBack((b) => [...b.slice(-29), prevId]);
+        setNavForward([]);
+      }
+      const res = await envAdapter.getIdea(id);
+      setActiveDoc(res.idea);
+      setBaselineMachine(structuredClone(res.idea.machine));
+      dispatchHistory({
+        type: 'RESET',
+        snapshot: {
+          title: res.idea.title,
+          rawIdea: res.idea.rawIdea,
+          machine: res.idea.machine,
+        },
+      });
+      setHealth(res.health);
+      setDirty(false);
+      const snaps = await envAdapter.listSnapshots(id).catch(() => []);
+      setSnapshots(snaps);
+    },
+    [],
+  );
 
   const refreshList = useCallback(
     async (selectId?: string) => {
@@ -179,12 +286,13 @@ export function App() {
       setIdeas(list);
       const targetId = selectId ?? activeIdRef.current ?? list[0]?.id ?? null;
       if (targetId && list.some((i) => i.id === targetId)) {
-        await loadIdeaById(targetId);
+        await loadIdeaById(targetId, false);
       } else if (list[0]) {
-        await loadIdeaById(list[0].id);
+        await loadIdeaById(list[0].id, false);
       } else {
         setActiveDoc(null);
-        setDraftMachine(null);
+        setBaselineMachine(null);
+        dispatchHistory({ type: 'RESET', snapshot: null });
         setHealth(null);
       }
     },
@@ -207,21 +315,20 @@ export function App() {
         void envAdapter.listIdeas().then((list) => {
           setIdeas(list);
           if (payload.eventType === 'changed' && payload.ideaId) {
-            // Auto-select newly created Claude idea or refresh active idea
             const isNewOrActive =
               payload.ideaId === activeIdRef.current ||
               payload.lastModifiedBy === 'claude-mcp';
             if (isNewOrActive) {
-              void loadIdeaById(payload.ideaId);
+              void loadIdeaById(payload.ideaId, false);
             }
           } else if (
             payload.eventType === 'deleted' &&
             payload.ideaId === activeIdRef.current
           ) {
-            if (list[0]) void loadIdeaById(list[0].id);
+            if (list[0]) void loadIdeaById(list[0].id, false);
             else {
               setActiveDoc(null);
-              setDraftMachine(null);
+              dispatchHistory({ type: 'RESET', snapshot: null });
             }
           }
         });
@@ -233,7 +340,7 @@ export function App() {
     return () => {
       unlisten?.();
     };
-  }, [refreshList, loadIdeaById, showToast]);
+  }, [refreshList, loadIdeaById, showToast, t]);
 
   // Live static topology health analysis whenever draftMachine changes
   useEffect(() => {
@@ -248,37 +355,124 @@ export function App() {
   }, [draftMachine]);
 
   const handleMachineEdit = useCallback((next: StateMachineConfig) => {
-    setDraftMachine((prev) => {
-      if (prev) {
-        setUndoStack((stack) => [...stack.slice(-39), structuredClone(prev)]);
-        setRedoStack([]);
-      }
-      return next;
+    const curr = historyRef.current.present;
+    if (!curr) return;
+    dispatchHistory({
+      type: 'COMMIT',
+      snapshot: {
+        title: curr.title,
+        rawIdea: curr.rawIdea,
+        machine: next,
+      },
     });
     setDirty(true);
   }, []);
 
-  const handleUndo = useCallback(() => {
-    setUndoStack((stack) => {
-      if (stack.length === 0 || !draftMachine) return stack;
-      const previous = stack[stack.length - 1]!;
-      setRedoStack((r) => [...r, structuredClone(draftMachine)]);
-      setDraftMachine(previous);
-      setDirty(true);
-      return stack.slice(0, -1);
+  const handleTitleEdit = useCallback((nextTitle: string) => {
+    const curr = historyRef.current.present;
+    if (!curr) return;
+    dispatchHistory({
+      type: 'COMMIT',
+      snapshot: {
+        title: nextTitle,
+        rawIdea: curr.rawIdea,
+        machine: curr.machine,
+      },
     });
-  }, [draftMachine]);
+    setDirty(true);
+  }, []);
+
+  const handleRawIdeaEdit = useCallback((nextRawIdea: string) => {
+    const curr = historyRef.current.present;
+    if (!curr) return;
+    dispatchHistory({
+      type: 'COMMIT',
+      snapshot: {
+        title: curr.title,
+        rawIdea: nextRawIdea,
+        machine: curr.machine,
+      },
+    });
+    setDirty(true);
+  }, []);
+
+  const handleRestoreLastDeletedIdea = useCallback(async () => {
+    const stack = deletedIdeasRef.current;
+    if (stack.length === 0) return;
+    const last = stack[stack.length - 1]!;
+    setDeletedIdeas((prev) => prev.slice(0, -1));
+    try {
+      const recreated = await envAdapter.createIdea({
+        id: last.id,
+        title: last.title,
+        rawIdea: last.rawIdea,
+        lastModifiedBy: last.lastModifiedBy,
+        machine: last.machine,
+      });
+      await refreshList(recreated.idea.id);
+      showToast(t.toastIdeaRestored(recreated.idea.id), 'success');
+    } catch {
+      // If ID collided, recreate with auto-assigned ID
+      const recreated = await envAdapter.createIdea({
+        title: last.title,
+        rawIdea: last.rawIdea,
+        lastModifiedBy: last.lastModifiedBy,
+        machine: last.machine,
+      });
+      await refreshList(recreated.idea.id);
+      showToast(t.toastIdeaRestored(recreated.idea.id), 'success');
+    }
+  }, [refreshList, showToast, t]);
+
+  const handleUndo = useCallback(() => {
+    if (historyRef.current.past.length > 0) {
+      dispatchHistory({ type: 'UNDO' });
+      setDirty(true);
+      showToast(t.toastUndone, 'info', { durationMs: 1800 });
+      return;
+    }
+    // If edit stack is empty and user recently deleted an idea, Cmd/Ctrl+Z brings it right back!
+    if (deletedIdeasRef.current.length > 0) {
+      void handleRestoreLastDeletedIdea();
+    }
+  }, [handleRestoreLastDeletedIdea, showToast, t]);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((stack) => {
-      if (stack.length === 0 || !draftMachine) return stack;
-      const next = stack[stack.length - 1]!;
-      setUndoStack((u) => [...u, structuredClone(draftMachine)]);
-      setDraftMachine(next);
-      setDirty(true);
-      return stack.slice(0, -1);
-    });
-  }, [draftMachine]);
+    if (historyRef.current.future.length === 0) return;
+    dispatchHistory({ type: 'REDO' });
+    setDirty(true);
+    showToast(t.toastRedone, 'info', { durationMs: 1800 });
+  }, [showToast, t]);
+
+  const handleNavBack = useCallback(async () => {
+    if (navBack.length === 0) return;
+    const prevId = navBack[navBack.length - 1]!;
+    const currId = activeIdRef.current;
+    setNavBack((b) => b.slice(0, -1));
+    if (currId) {
+      setNavForward((f) => [currId, ...f.slice(0, 29)]);
+    }
+    try {
+      await loadIdeaById(prevId, false);
+    } catch {
+      // Skip if previously visited idea was deleted
+    }
+  }, [navBack, loadIdeaById]);
+
+  const handleNavForward = useCallback(async () => {
+    if (navForward.length === 0) return;
+    const nextId = navForward[0]!;
+    const currId = activeIdRef.current;
+    setNavForward((f) => f.slice(1));
+    if (currId) {
+      setNavBack((b) => [...b.slice(-29), currId]);
+    }
+    try {
+      await loadIdeaById(nextId, false);
+    } catch {
+      // Skip if target idea was deleted
+    }
+  }, [navForward, loadIdeaById]);
 
   const handleSave = useCallback(async () => {
     if (!activeDoc || !draftMachine) return;
@@ -305,24 +499,47 @@ export function App() {
     }
   }, [activeDoc, draftMachine, draftTitle, draftRawIdea, showToast, t]);
 
-  // Global keyboard shortcuts: Cmd/Ctrl+S save, Cmd/Ctrl+Z undo, Cmd/Ctrl+Shift+Z redo, Cmd/Ctrl+Shift+M mode switch
+  // Capture-phase global keyboard shortcuts:
+  // Cmd/Ctrl+S Save | Cmd/Ctrl+Z Undo (incl. deleted ideas) | Cmd/Ctrl+Shift+Z / Ctrl+Y Redo
+  // Alt+Left / Cmd+[ Back | Alt+Right / Cmd+] Forward | Cmd/Ctrl+Shift+M Design/Simulate
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+      if (target.isContentEditable) return true;
+      return false;
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+
+      // Back / Forward navigation between ideas
+      if ((e.altKey && e.key === 'ArrowLeft') || (mod && e.key === '[')) {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        void handleNavBack();
+        return;
+      }
+      if ((e.altKey && e.key === 'ArrowRight') || (mod && e.key === ']')) {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        void handleNavForward();
+        return;
+      }
+
       if (!mod) return;
 
-      const key = e.key.toLowerCase();
       if (key === 's') {
         e.preventDefault();
         void handleSave();
       } else if (key === 'z' && !e.shiftKey) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (isEditableTarget(e.target)) return;
         e.preventDefault();
         handleUndo();
       } else if ((key === 'z' && e.shiftKey) || key === 'y') {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (isEditableTarget(e.target)) return;
         e.preventDefault();
         handleRedo();
       } else if (key === 'm' && e.shiftKey) {
@@ -330,9 +547,10 @@ export function App() {
         setRightTab((prev) => (prev === 'simulate' ? 'json' : 'simulate'));
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSave, handleUndo, handleRedo]);
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [handleSave, handleUndo, handleRedo, handleNavBack, handleNavForward]);
 
   const handleCreateBlank = async (title: string) => {
     const slug =
@@ -342,7 +560,7 @@ export function App() {
         .replace(/^_|_$/g, '') || 'new_machine';
     const created = await envAdapter.createIdea({
       title,
-      rawIdea: `# ${title}\n\n在这里记录你的初始思路、业务异常边界与核心约束…`,
+      rawIdea: `# ${title}\n\n${t.sidebarRawNotesPlaceholder}`,
       lastModifiedBy: 'user',
       machine: {
         id: slug,
@@ -351,7 +569,7 @@ export function App() {
         states: {
           IDLE: {
             type: 'atomic',
-            description: '初始等待状态',
+            description: 'Initial state',
             meta: { isAsync: false },
             on: {
               START: { target: 'PROCESSING' },
@@ -359,7 +577,7 @@ export function App() {
           },
           PROCESSING: {
             type: 'atomic',
-            description: '异步执行核心逻辑',
+            description: 'Async processing',
             meta: { isAsync: true, timeoutMs: 5000 },
             on: {
               SUCCESS: { target: 'DONE' },
@@ -367,8 +585,8 @@ export function App() {
               TIMEOUT: { target: 'FAILED' },
             },
           },
-          DONE: { type: 'final', description: '成功终态', meta: { isAsync: false } },
-          FAILED: { type: 'final', description: '失败终态', meta: { isAsync: false } },
+          DONE: { type: 'final', description: 'Success terminal state', meta: { isAsync: false } },
+          FAILED: { type: 'final', description: 'Failure terminal state', meta: { isAsync: false } },
         },
       },
     });
@@ -380,7 +598,7 @@ export function App() {
   const handleCreateFromTemplate = async (tpl: PresetTemplate) => {
     const existing = ideas.find((i) => i.id === tpl.id);
     if (existing) {
-      await loadIdeaById(existing.id);
+      await loadIdeaById(existing.id, true);
       setView('studio');
       return;
     }
@@ -396,9 +614,24 @@ export function App() {
   };
 
   const handleDeleteIdea = async (id: string) => {
+    // Capture full snapshot before deleting so accidental deletion can ALWAYS be undone!
+    let backup: IdeaDocument | null = null;
+    try {
+      const full = await envAdapter.getIdea(id);
+      backup = full.idea;
+    } catch {
+      // Ignore if already absent
+    }
     await envAdapter.deleteIdea(id);
+    if (backup) {
+      setDeletedIdeas((prev) => [...prev.slice(-19), backup!]);
+    }
     await refreshList();
-    showToast(t.toastDeleted(id), 'info');
+    showToast(t.toastDeleted(id), 'info', {
+      actionLabel: backup ? t.undoBtnAction : undefined,
+      onAction: backup ? () => void handleRestoreLastDeletedIdea() : undefined,
+      durationMs: 7500,
+    });
   };
 
   const handleResetDemos = async () => {
@@ -429,6 +662,8 @@ export function App() {
   };
 
   const isSimulateMode = rightTab === 'simulate';
+  const canUndo = history.past.length > 0 || deletedIdeas.length > 0;
+  const canRedo = history.future.length > 0;
 
   const liveDiffCount = useMemo(() => {
     if (!baselineMachine || !draftMachine) return 0;
@@ -456,8 +691,8 @@ export function App() {
     <div className="flex h-full w-full flex-col bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Navigation & Command Bar */}
       <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white/95 px-3.5 dark:border-slate-800/80 dark:bg-slate-950/95">
-        {/* Left: Brand + View Switch */}
-        <div className="flex items-center gap-3">
+        {/* Left: Brand + Panel Toggles + Back/Forward + View Switch */}
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={() => setAboutOpen(true)}
@@ -505,6 +740,25 @@ export function App() {
               >
                 <PanelRight className="h-3.5 w-3.5" />
               </button>
+              <div className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-800" />
+              <button
+                type="button"
+                disabled={navBack.length === 0}
+                onClick={() => void handleNavBack()}
+                title={t.navBackTooltip}
+                className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={navForward.length === 0}
+                onClick={() => void handleNavForward()}
+                title={t.navForwardTooltip}
+                className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -537,9 +791,9 @@ export function App() {
           </div>
         </div>
 
-        {/* Center: Mode Toggle (Design / Simulate) + Undo/Redo + Save */}
+        {/* Center: Mode Toggle (Design / Simulate) + Always-Visible Undo/Redo + Save + Sync to AI */}
         {view === 'studio' && activeDoc && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <div className="flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-900">
               <button
                 type="button"
@@ -568,22 +822,23 @@ export function App() {
               </button>
             </div>
 
-            <div className="hidden items-center gap-0.5 md:flex">
+            {/* Always-visible Undo / Redo controls */}
+            <div className="flex items-center gap-0.5 rounded-lg border border-slate-200/80 bg-slate-50/70 p-0.5 dark:border-slate-800 dark:bg-slate-900/70">
               <button
                 type="button"
-                disabled={undoStack.length === 0}
+                disabled={!canUndo}
                 onClick={handleUndo}
                 title={t.undoTooltip}
-                className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
+                className="rounded-md p-1.5 text-slate-600 transition hover:bg-white hover:text-slate-900 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
-                disabled={redoStack.length === 0}
+                disabled={!canRedo}
                 onClick={handleRedo}
                 title={t.redoTooltip}
-                className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
+                className="rounded-md p-1.5 text-slate-600 transition hover:bg-white hover:text-slate-900 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
@@ -593,7 +848,7 @@ export function App() {
               type="button"
               onClick={() => void handleSave()}
               title={t.saveTooltip}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                 dirty
                   ? 'bg-cyan-600 text-white hover:bg-cyan-500'
                   : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -619,7 +874,7 @@ export function App() {
               ) : (
                 <Copy className="h-3.5 w-3.5 text-violet-500" />
               )}
-              <span className="hidden md:inline">{t.syncToAi}</span>
+              <span className="hidden lg:inline">{t.syncToAi}</span>
               {liveDiffCount > 0 && (
                 <span className="rounded-full bg-violet-500/20 px-1.5 font-mono text-[10px] font-semibold">
                   {liveDiffCount}
@@ -631,7 +886,6 @@ export function App() {
 
         {/* Right: MCP Sync Indicator + Download Desktop App + Language Switcher + Theme + Support */}
         <div className="flex items-center gap-1.5">
-          {/* MCP Live Sync Status Indicator */}
           <button
             type="button"
             onClick={() => setMcpOpen(true)}
@@ -656,17 +910,16 @@ export function App() {
             {envAdapter.mode === 'tauri' ? (
               <>
                 <Bot className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">{t.mcpLiveLabel}</span>
+                <span className="hidden xl:inline">{t.mcpLiveLabel}</span>
               </>
             ) : (
               <>
                 <Terminal className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">{t.mcpConfigLabel}</span>
+                <span className="hidden xl:inline">{t.mcpConfigLabel}</span>
               </>
             )}
           </button>
 
-          {/* Prominent Download Desktop App CTA */}
           {envAdapter.mode === 'web' && (
             <a
               href={BRAND.githubReleasesUrl}
@@ -679,7 +932,7 @@ export function App() {
             </a>
           )}
 
-          {/* Trilingual Language Switcher (简 / 粵 / EN) — persisted in localStorage */}
+          {/* Trilingual Language Switcher (简 / 粵 / EN) */}
           <div
             title={t.languageTooltip}
             className="flex items-center rounded-lg border border-slate-200 bg-slate-100/80 p-0.5 dark:border-slate-800 dark:bg-slate-900"
@@ -701,19 +954,17 @@ export function App() {
             ))}
           </div>
 
-          {/* GitHub Repo link */}
           <a
             href={BRAND.githubRepoUrl}
             target="_blank"
             rel="noreferrer"
             title="GitHub Repository"
-            className="hidden items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 xl:inline-flex"
+            className="hidden items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800 2xl:inline-flex"
           >
             GitHub
             <ExternalLink className="h-3 w-3 opacity-60" />
           </a>
 
-          {/* About LogicForge */}
           <button
             type="button"
             onClick={() => setAboutOpen(true)}
@@ -723,7 +974,6 @@ export function App() {
             <Info className="h-3.5 w-3.5" />
           </button>
 
-          {/* Theme toggle */}
           <button
             type="button"
             onClick={() => setTheme((cur) => (cur === 'dark' ? 'light' : 'dark'))}
@@ -733,7 +983,6 @@ export function App() {
             {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
 
-          {/* Restrained Support button */}
           <button
             type="button"
             onClick={() => setSupportOpen(true)}
@@ -763,18 +1012,12 @@ export function App() {
               activeId={activeDoc?.id ?? null}
               title={draftTitle}
               rawIdea={draftRawIdea}
-              onSelect={(id) => void loadIdeaById(id)}
-              onCreateBlank={(t) => void handleCreateBlank(t)}
+              onSelect={(id) => void loadIdeaById(id, true)}
+              onCreateBlank={(titleVal) => void handleCreateBlank(titleVal)}
               onCreateFromTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
               onDelete={(id) => void handleDeleteIdea(id)}
-              onChangeTitle={(t) => {
-                setDraftTitle(t);
-                setDirty(true);
-              }}
-              onChangeRawIdea={(r) => {
-                setDraftRawIdea(r);
-                setDirty(true);
-              }}
+              onChangeTitle={handleTitleEdit}
+              onChangeRawIdea={handleRawIdeaEdit}
               onResetDemos={envAdapter.mode === 'web' ? () => void handleResetDemos() : undefined}
             />
           )}
@@ -829,9 +1072,14 @@ export function App() {
                     const restored = await envAdapter.restoreSnapshot(activeDoc.id, snapshotId);
                     setActiveDoc(restored.idea);
                     setBaselineMachine(structuredClone(restored.idea.machine));
-                    setDraftTitle(restored.idea.title);
-                    setDraftRawIdea(restored.idea.rawIdea);
-                    setDraftMachine(structuredClone(restored.idea.machine));
+                    dispatchHistory({
+                      type: 'RESET',
+                      snapshot: {
+                        title: restored.idea.title,
+                        rawIdea: restored.idea.rawIdea,
+                        machine: restored.idea.machine,
+                      },
+                    });
                     setHealth(restored.health);
                     setDirty(false);
                     const snaps = await envAdapter.listSnapshots(activeDoc.id);
@@ -856,21 +1104,33 @@ export function App() {
         </div>
       )}
 
-      {/* Floating Toast Notification */}
+      {/* Floating Toast Notification with Optional Inline Undo Action */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-xl backdrop-blur ${
             toast.tone === 'mcp'
               ? 'border-violet-500/40 bg-violet-950/90 text-violet-100'
               : toast.tone === 'error'
                 ? 'border-rose-500/40 bg-rose-950/90 text-rose-100'
                 : toast.tone === 'success'
                   ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100'
-                  : 'border-slate-700 bg-slate-900/90 text-slate-100'
+                  : 'border-slate-700 bg-slate-900/95 text-slate-100'
           }`}
         >
           {toast.tone === 'mcp' && <Bot className="h-4 w-4 text-violet-400" />}
           <span>{toast.text}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.onAction?.();
+                setToast(null);
+              }}
+              className="rounded-md bg-cyan-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 transition hover:bg-cyan-400"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
 
