@@ -23,13 +23,13 @@ jobs:
           if [[ "$TAG" != v* ]]; then TAG="v0.1.0-manual"; fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Create draft GitHub Release
+      - name: Create GitHub Release
         id: create
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           name: "LogicForge ${{ steps.tag.outputs.tag }}"
-          draft: true
+          draft: false
           generate_release_notes: true
 
   # 1. Cross-platform standalone `logicforge` CLI & MCP Server (`logicforge mcp`)
