@@ -1,0 +1,17 @@
+# Rust build artifacts
+target/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Frontend build & dependencies
+node_modules/
+dist/
+
+# Local test & user idea data directories
+ideas/
+.logicforge/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

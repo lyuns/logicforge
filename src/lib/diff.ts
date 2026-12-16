@@ -1,0 +1,158 @@
+import type { IdeaDocument, StateMachineConfig } from '../types';
+import { normalizeTransitionList } from '../types';
+
+export interface MachineDiffItem {
+  kind: 'added' | 'removed' | 'modified';
+  path: string;
+  detail: string;
+}
+
+/**
+ * Computes a human-readable structural Diff between a baseline machine
+ * (e.g., last saved or Claude MCP version) and the user's current edited machine.
+ */
+export function computeMachineDiff(
+  baseline: StateMachineConfig,
+  current: StateMachineConfig,
+): MachineDiffItem[] {
+  const items: MachineDiffItem[] = [];
+
+  if (baseline.initial !== current.initial) {
+    items.push({
+      kind: 'modified',
+      path: 'initial',
+      detail: `初始状态由 "${baseline.initial}" 改为 "${current.initial}"`,
+    });
+  }
+
+  const baseStates = new Set(Object.keys(baseline.states ?? {}));
+  const currStates = new Set(Object.keys(current.states ?? {}));
+
+  for (const id of currStates) {
+    if (!baseStates.has(id)) {
+      const node = current.states[id]!;
+      items.push({
+        kind: 'added',
+        path: `states.${id}`,
+        detail: `新增状态 "${id}" (type=${node.type ?? 'atomic'}, isAsync=${Boolean(node.meta?.isAsync)})`,
+      });
+    }
+  }
+
+  for (const id of baseStates) {
+    if (!currStates.has(id)) {
+      items.push({
+        kind: 'removed',
+        path: `states.${id}`,
+        detail: `删除状态 "${id}"`,
+      });
+    }
+  }
+
+  for (const id of currStates) {
+    if (!baseStates.has(id)) continue;
+    const bNode = baseline.states[id]!;
+    const cNode = current.states[id]!;
+
+    if ((bNode.type ?? 'atomic') !== (cNode.type ?? 'atomic')) {
+      items.push({
+        kind: 'modified',
+        path: `states.${id}.type`,
+        detail: `状态 "${id}" 类型由 "${bNode.type ?? 'atomic'}" 改为 "${cNode.type ?? 'atomic'}"`,
+      });
+    }
+
+    if (Boolean(bNode.meta?.isAsync) !== Boolean(cNode.meta?.isAsync)) {
+      items.push({
+        kind: 'modified',
+        path: `states.${id}.meta.isAsync`,
+        detail: `状态 "${id}" 异步标记改为 ${Boolean(cNode.meta?.isAsync)}`,
+      });
+    }
+
+    if ((bNode.description ?? '') !== (cNode.description ?? '')) {
+      items.push({
+        kind: 'modified',
+        path: `states.${id}.description`,
+        detail: `状态 "${id}" 描述已更新`,
+      });
+    }
+
+    // Compare `on` transitions
+    const bEvents = new Set(Object.keys(bNode.on ?? {}));
+    const cEvents = new Set(Object.keys(cNode.on ?? {}));
+
+    for (const ev of cEvents) {
+      if (!bEvents.has(ev)) {
+        const targets = normalizeTransitionList(cNode.on?.[ev])
+          .map((t) => `${t.target ?? id}${t.guard ? `[${t.guard}]` : ''}`)
+          .join(' | ');
+        items.push({
+          kind: 'added',
+          path: `states.${id}.on.${ev}`,
+          detail: `在 "${id}" 新增事件 "${ev}" -> ${targets}`,
+        });
+      }
+    }
+
+    for (const ev of bEvents) {
+      if (!cEvents.has(ev)) {
+        items.push({
+          kind: 'removed',
+          path: `states.${id}.on.${ev}`,
+          detail: `从 "${id}" 移除事件 "${ev}"`,
+        });
+      }
+    }
+
+    for (const ev of cEvents) {
+      if (!bEvents.has(ev)) continue;
+      const bStr = JSON.stringify(normalizeTransitionList(bNode.on?.[ev]));
+      const cStr = JSON.stringify(normalizeTransitionList(cNode.on?.[ev]));
+      if (bStr !== cStr) {
+        const targets = normalizeTransitionList(cNode.on?.[ev])
+          .map((t) => `${t.target ?? id}${t.guard ? `[${t.guard}]` : ''}`)
+          .join(' | ');
+        items.push({
+          kind: 'modified',
+          path: `states.${id}.on.${ev}`,
+          detail: `修改 "${id}" 事件 "${ev}" 转移为 -> ${targets}`,
+        });
+      }
+    }
+  }
+
+  return items;
+}
+
+/**
+ * Formats the Diff + final JSON as a concise Markdown block ready to paste back into Claude.
+ */
+export function formatClaudeFeedbackMarkdown(
+  idea: IdeaDocument,
+  baseline: StateMachineConfig,
+  current: StateMachineConfig,
+): string {
+  const diffs = computeMachineDiff(baseline, current);
+  const diffSection =
+    diffs.length === 0
+      ? '- （画布与基准版本暂无结构性差异）'
+      : diffs
+          .map((d) => {
+            const prefix = d.kind === 'added' ? '+' : d.kind === 'removed' ? '-' : '~';
+            return `- \`[${prefix}]\` **${d.path}**: ${d.detail}`;
+          })
+          .join('\n');
+
+  return [
+    `我在 **LogicForge** 中调整了思路 \`${idea.id}\`（${idea.title}），请基于以下变更继续分析并同步：`,
+    '',
+    '### 手动修改 Diff',
+    diffSection,
+    '',
+    '### 最终状态机 JSON',
+    '```json',
+    JSON.stringify(current, null, 2),
+    '```',
+  ].join('\n');
+}

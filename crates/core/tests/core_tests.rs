@@ -1,0 +1,423 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::thread;
+
+use logicforge_core::{
+    analyze_machine_health, ActionList, CoreError, CreateIdeaInput, HealthIssueCode, HealthStatus,
+    IdeaDocument, IdeaStore, LastModifiedBy, StateMachineConfig, StateMeta, StateNodeConfig,
+    StateNodeType, TransitionDef, TransitionTarget, UpdateIdeaInput,
+};
+use tempfile::TempDir;
+
+fn transition(target: &str) -> TransitionDef {
+    TransitionDef(vec![TransitionTarget {
+        target: Some(target.to_string()),
+        ..Default::default()
+    }])
+}
+
+fn guarded_transition(target: &str, guard: &str) -> TransitionDef {
+    TransitionDef(vec![TransitionTarget {
+        target: Some(target.to_string()),
+        guard: Some(guard.to_string()),
+        ..Default::default()
+    }])
+}
+
+#[test]
+fn parses_and_validates_payment_retry_document_fixture() {
+    let raw = r#"{
+      "id": "idea-001",
+      "title": "订单支付重试闭环",
+      "rawIdea": "用户发起订单支付后进入异步扣款阶段，含退避重试与终态收敛。",
+      "updatedAt": "2026-12-15T10:00:00.000Z",
+      "lastModifiedBy": "user",
+      "machine": {
+        "id": "payment_retry",
+        "initial": "IDLE",
+        "states": {
+          "IDLE": {
+            "type": "atomic",
+            "meta": { "isAsync": false },
+            "on": {
+              "START_PAY": { "target": "PAYING", "guard": "hasBalance", "actions": "logStart" },
+              "CANCEL": "CANCELLED"
+            }
+          },
+          "PAYING": {
+            "type": "atomic",
+            "meta": { "isAsync": true, "timeoutMs": 5000 },
+            "on": {
+              "PAY_SUCCESS": "PAID",
+              "PAY_ERROR": [
+                { "target": "RETRY_BACKOFF", "guard": "canRetry" },
+                { "target": "FAILED" }
+              ],
+              "PAY_TIMEOUT": [
+                { "target": "RETRY_BACKOFF", "guard": "canRetry" },
+                { "target": "FAILED" }
+              ]
+            }
+          },
+          "RETRY_BACKOFF": {
+            "type": "atomic",
+            "on": {
+              "RETRY_NOW": { "target": "PAYING", "guard": "canRetry" },
+              "CANCEL": "CANCELLED"
+            }
+          },
+          "PAID": { "type": "final" },
+          "FAILED": { "type": "final" },
+          "CANCELLED": { "type": "final" }
+        }
+      }
+    }"#;
+
+    let doc: IdeaDocument = serde_json::from_str(raw).expect("parse idea fixture");
+    doc.validate().expect("validate idea fixture");
+
+    let health = analyze_machine_health(&doc.machine);
+    assert_eq!(health.status, HealthStatus::Healthy);
+    assert_eq!(health.score, 100);
+    assert!(health.issues.is_empty());
+    assert_eq!(health.metrics.total_states, 6);
+    assert_eq!(health.metrics.final_states, 3);
+    assert_eq!(health.metrics.async_states, 1);
+    assert_eq!(health.metrics.cycle_count, 1);
+}
+
+#[test]
+fn schema_supports_xstate_shorthand_object_and_array_transitions() {
+    let raw = r#"{
+      "id": "demo_sm",
+      "initial": "IDLE",
+      "states": {
+        "IDLE": {
+          "type": "atomic",
+          "on": {
+            "QUICK": "DONE",
+            "DETAILED": { "target": "RUNNING", "guard": "isReady", "actions": ["a1", "a2"] },
+            "BRANCHED": [
+              { "target": "RUNNING", "guard": "canStart", "actions": "logStart" },
+              "DONE"
+            ]
+          }
+        },
+        "RUNNING": {
+          "type": "atomic",
+          "meta": { "isAsync": true, "timeoutMs": 3000, "customTag": "v1" },
+          "on": {
+            "SUCCESS": "DONE",
+            "ERROR": "DONE"
+          },
+          "after": {
+            "3000": "DONE"
+          }
+        },
+        "DONE": { "type": "final" }
+      }
+    }"#;
+
+    let machine: StateMachineConfig = serde_json::from_str(raw).expect("parse xstate json");
+    assert_eq!(
+        machine.states["IDLE"].on["DETAILED"].targets()[0].actions,
+        ActionList(vec!["a1".to_string(), "a2".to_string()])
+    );
+    assert_eq!(machine.states["IDLE"].on["BRANCHED"].targets().len(), 2);
+
+    let report = analyze_machine_health(&machine);
+    assert_eq!(report.status, HealthStatus::Healthy);
+    assert_eq!(report.score, 100);
+}
+
+#[test]
+fn analyzer_detects_islands_dead_ends_broken_targets_and_async_gaps() {
+    let mut states = BTreeMap::new();
+    states.insert(
+        "START".to_string(),
+        StateNodeConfig {
+            node_type: StateNodeType::Atomic,
+            on: BTreeMap::from([
+                ("FETCH".to_string(), transition("LOADING")),
+                ("BROKEN".to_string(), transition("MISSING_STATE")),
+            ]),
+            ..Default::default()
+        },
+    );
+    states.insert(
+        "LOADING".to_string(),
+        StateNodeConfig {
+            node_type: StateNodeType::Atomic,
+            meta: Some(StateMeta {
+                is_async: true,
+                ..Default::default()
+            }),
+            on: BTreeMap::from([("DONE".to_string(), transition("STUCK"))]),
+            ..Default::default()
+        },
+    );
+    states.insert(
+        "STUCK".to_string(),
+        StateNodeConfig {
+            node_type: StateNodeType::Atomic,
+            ..Default::default()
+        },
+    );
+    states.insert(
+        "ORPHAN".to_string(),
+        StateNodeConfig {
+            node_type: StateNodeType::Atomic,
+            on: BTreeMap::from([("BACK".to_string(), transition("START"))]),
+            ..Default::default()
+        },
+    );
+
+    let machine = StateMachineConfig {
+        id: "buggy_flow".to_string(),
+        initial: "START".to_string(),
+        description: None,
+        context: None,
+        states,
+    };
+
+    let report = analyze_machine_health(&machine);
+    let has = |code: HealthIssueCode| report.issues.iter().any(|i| i.code == code);
+
+    assert!(has(HealthIssueCode::BrokenTransitionTarget));
+    assert!(has(HealthIssueCode::UnreachableState));
+    assert!(has(HealthIssueCode::DeadEndState));
+    assert!(has(HealthIssueCode::AsyncMissingErrorHandler));
+    assert!(has(HealthIssueCode::AsyncMissingTimeout));
+    assert!(has(HealthIssueCode::NoFinalState));
+    assert_eq!(report.status, HealthStatus::Critical);
+    assert_eq!(report.node_issues["LOADING"].len(), 2);
+    assert_eq!(
+        report.node_issues["ORPHAN"][0].code,
+        HealthIssueCode::UnreachableState
+    );
+    assert_eq!(
+        report.node_issues["STUCK"][0].code,
+        HealthIssueCode::DeadEndState
+    );
+}
+
+#[test]
+fn analyzer_detects_trap_infinite_loops_and_unguarded_cycles_via_tarjan_scc() {
+    let trap_machine = StateMachineConfig {
+        id: "trap_loop".to_string(),
+        initial: "A".to_string(),
+        description: None,
+        context: None,
+        states: BTreeMap::from([
+            (
+                "A".to_string(),
+                StateNodeConfig {
+                    on: BTreeMap::from([("NEXT".to_string(), transition("B"))]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "B".to_string(),
+                StateNodeConfig {
+                    on: BTreeMap::from([("BACK".to_string(), transition("A"))]),
+                    ..Default::default()
+                },
+            ),
+        ]),
+    };
+
+    let trap_report = analyze_machine_health(&trap_machine);
+    assert!(trap_report
+        .issues
+        .iter()
+        .any(|i| i.code == HealthIssueCode::PotentialInfiniteLoop));
+    assert_eq!(trap_report.status, HealthStatus::Critical);
+
+    let unguarded_retry = StateMachineConfig {
+        id: "unguarded_retry".to_string(),
+        initial: "A".to_string(),
+        description: None,
+        context: None,
+        states: BTreeMap::from([
+            (
+                "A".to_string(),
+                StateNodeConfig {
+                    on: BTreeMap::from([
+                        ("NEXT".to_string(), transition("B")),
+                        ("FINISH".to_string(), transition("DONE")),
+                    ]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "B".to_string(),
+                StateNodeConfig {
+                    on: BTreeMap::from([("RETRY".to_string(), transition("A"))]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "DONE".to_string(),
+                StateNodeConfig {
+                    node_type: StateNodeType::Final,
+                    ..Default::default()
+                },
+            ),
+        ]),
+    };
+
+    let retry_report = analyze_machine_health(&unguarded_retry);
+    assert!(retry_report
+        .issues
+        .iter()
+        .any(|i| i.code == HealthIssueCode::UnguardedCycle));
+    assert_eq!(retry_report.status, HealthStatus::Warning);
+
+    let mut guarded = unguarded_retry;
+    guarded
+        .states
+        .get_mut("B")
+        .unwrap()
+        .on
+        .insert("RETRY".to_string(), guarded_transition("A", "canRetry"));
+    let guarded_report = analyze_machine_health(&guarded);
+    assert_eq!(guarded_report.status, HealthStatus::Healthy);
+    assert_eq!(guarded_report.score, 100);
+}
+
+#[test]
+fn storage_crud_snapshots_restore_and_path_traversal_guard() {
+    let dir = TempDir::new().expect("create temp dir");
+    let store = IdeaStore::new(dir.path()).expect("init store");
+
+    let initial_machine = StateMachineConfig {
+        id: "order_flow".to_string(),
+        initial: "CREATED".to_string(),
+        description: None,
+        context: None,
+        states: BTreeMap::from([
+            (
+                "CREATED".to_string(),
+                StateNodeConfig {
+                    on: BTreeMap::from([("PAY".to_string(), transition("DONE"))]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "DONE".to_string(),
+                StateNodeConfig {
+                    node_type: StateNodeType::Final,
+                    ..Default::default()
+                },
+            ),
+        ]),
+    };
+
+    let created = store
+        .create_idea(CreateIdeaInput {
+            id: None,
+            title: "订单主流程".to_string(),
+            raw_idea: "初始版本需求描述".to_string(),
+            last_modified_by: LastModifiedBy::User,
+            machine: initial_machine.clone(),
+        })
+        .expect("create idea");
+    assert_eq!(created.id, "idea-001");
+
+    let mut v2_machine = initial_machine.clone();
+    v2_machine.states.get_mut("CREATED").unwrap().meta = Some(StateMeta {
+        is_async: true,
+        ..Default::default()
+    });
+    let updated = store
+        .update_idea_machine("idea-001", v2_machine, LastModifiedBy::ClaudeMcp)
+        .expect("update machine");
+    assert_eq!(updated.last_modified_by, LastModifiedBy::ClaudeMcp);
+
+    let snapshots = store.list_snapshots("idea-001").expect("list snapshots");
+    assert_eq!(snapshots.len(), 1);
+    assert_eq!(snapshots[0].reason, "auto-before-claude-mcp-update");
+    assert_eq!(snapshots[0].health_score, 100);
+
+    let restored = store
+        .restore_snapshot("idea-001", &snapshots[0].snapshot_id, LastModifiedBy::User)
+        .expect("restore snapshot");
+    assert_eq!(restored.machine, initial_machine);
+    assert_eq!(store.list_snapshots("idea-001").expect("list").len(), 2);
+
+    let pruned = store.prune_snapshots("idea-001", 1).expect("prune");
+    assert_eq!(pruned, 1);
+    assert_eq!(store.list_snapshots("idea-001").expect("list").len(), 1);
+
+    assert!(matches!(
+        store.get_idea("../etc/passwd"),
+        Err(CoreError::InvalidId { .. })
+    ));
+    assert!(matches!(
+        store.get_idea("foo/bar"),
+        Err(CoreError::InvalidId { .. })
+    ));
+
+    store.delete_idea("idea-001").expect("delete idea");
+    assert!(matches!(
+        store.get_idea("idea-001"),
+        Err(CoreError::NotFound(_))
+    ));
+}
+
+#[test]
+fn storage_is_thread_safe_under_concurrent_updates() {
+    let dir = TempDir::new().expect("create temp dir");
+    let store = Arc::new(IdeaStore::new(dir.path()).expect("init store"));
+
+    let machine = StateMachineConfig {
+        id: "concurrent_sm".to_string(),
+        initial: "S0".to_string(),
+        description: None,
+        context: None,
+        states: BTreeMap::from([(
+            "S0".to_string(),
+            StateNodeConfig {
+                node_type: StateNodeType::Final,
+                ..Default::default()
+            },
+        )]),
+    };
+
+    store
+        .create_idea(CreateIdeaInput {
+            id: Some("idea-concurrent".to_string()),
+            title: "Concurrency Test".to_string(),
+            raw_idea: "v0".to_string(),
+            last_modified_by: LastModifiedBy::User,
+            machine,
+        })
+        .expect("create base idea");
+
+    let mut handles = Vec::new();
+    for i in 0..8 {
+        let s = Arc::clone(&store);
+        handles.push(thread::spawn(move || {
+            s.update_idea(
+                "idea-concurrent",
+                UpdateIdeaInput {
+                    raw_idea: Some(format!("revision-{i}")),
+                    last_modified_by: LastModifiedBy::ClaudeMcp,
+                    ..Default::default()
+                },
+            )
+            .expect("concurrent update succeeds");
+        }));
+    }
+
+    for h in handles {
+        h.join().expect("thread join");
+    }
+
+    let final_doc = store.get_idea("idea-concurrent").expect("read final doc");
+    assert!(final_doc.raw_idea.starts_with("revision-"));
+    assert_eq!(
+        store.list_snapshots("idea-concurrent").expect("snaps").len(),
+        8
+    );
+}

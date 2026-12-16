@@ -1,0 +1,145 @@
+name: Release LogicForge Desktop (Tauri 2.0) & CLI/MCP Server
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      release_id: ${{ steps.create.outputs.id }}
+      tag_name: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Determine release tag
+        id: tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="v0.1.0-manual"; fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create draft GitHub Release
+        id: create
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: "LogicForge ${{ steps.tag.outputs.tag }}"
+          draft: true
+          generate_release_notes: true
+
+  # 1. Cross-platform standalone `logicforge` CLI & MCP Server (`logicforge mcp`)
+  release-cli-mcp:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: logicforge-cli-macos-arm64.tar.gz
+            bin: logicforge
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: logicforge-cli-macos-x64.tar.gz
+            bin: logicforge
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            asset: logicforge-cli-linux-x64.tar.gz
+            bin: logicforge
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: logicforge-cli-windows-x64.zip
+            bin: logicforge.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Build standalone logicforge CLI/MCP binary
+        run: cargo build --release --bin logicforge --target ${{ matrix.target }}
+
+      - name: Package CLI archive (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist-cli
+          cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist-cli/
+          tar -czf ${{ matrix.asset }} -C dist-cli ${{ matrix.bin }}
+          shasum -a 256 ${{ matrix.asset }} > ${{ matrix.asset }}.sha256
+
+      - name: Package CLI archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path target/${{ matrix.target }}/release/${{ matrix.bin }} -DestinationPath ${{ matrix.asset }}
+          (Get-FileHash ${{ matrix.asset }} -Algorithm SHA256).Hash + "  ${{ matrix.asset }}" | Out-File -Encoding ascii ${{ matrix.asset }}.sha256
+
+      - name: Upload CLI/MCP binaries to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag_name }}
+          files: |
+            ${{ matrix.asset }}
+            ${{ matrix.asset }}.sha256
+
+  # 2. Cross-platform Tauri 2.0 Desktop Installers (.dmg / .exe / .msi / .AppImage / .deb)
+  release-desktop:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+          - platform: ubuntu-22.04
+            args: ""
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and upload Tauri 2.0 desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_BASE_PATH: ./
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          args: ${{ matrix.args }}

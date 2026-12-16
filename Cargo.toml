@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/mcp-server",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+authors = ["LogicForge Contributors"]
+repository = "https://github.com/lyuns/logicforge"
+homepage = "https://lyuns.github.io/logicforge/"
+
+[workspace.dependencies]
+logicforge-core = { path = "crates/core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["serde"] }
+fs2 = "0.4"
+tokio = { version = "1.44", features = ["macros", "rt-multi-thread", "io-std", "sync", "time"] }
+tempfile = "3.19"
+rmcp = { version = "3", features = ["server", "macros", "transport-io"] }
+schemars = "1.0"
+notify = "8.0"

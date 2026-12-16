@@ -1,0 +1,16 @@
+[package]
+name = "logicforge-core"
+description = "Core state-machine schema, fs2-locked local storage with snapshots, and static topology health analyzer for LogicForge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+fs2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
