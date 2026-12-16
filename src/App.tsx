@@ -1092,17 +1092,10 @@ export function App() {
                 baselineMachine={baselineMachine}
                 machine={draftMachine}
                 onChangeMachine={handleMachineEdit}
-                simState={simState}
-                simDone={simDone}
                 simError={simError}
-                simEvents={simEvents}
                 simGuardValues={simGuardValues}
                 simLogs={simLogs}
-                simCanStepBack={simCanStepBack}
                 onSimToggleGuard={handleSimToggleGuard}
-                onSimSendEvent={handleSimSendEvent}
-                onSimStepBack={handleSimStepBack}
-                onSimReset={handleSimReset}
                 snapshots={snapshots}
                 onCreateSnapshot={async (reason) => {
                   await envAdapter.createSnapshot(activeDoc.id, reason);

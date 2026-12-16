@@ -217,6 +217,8 @@ export interface Translations {
   dockSimGuardsInline: string;
   dockSimModeHint: string;
   simRightPanelBoundaryHint: string;
+  simGuardsEmpty: string;
+  aiTargetNodeLabel: string;
   aiAskHeading: string;
   aiAskPlaceholder: string;
   aiAskSubmit: string;
@@ -468,7 +470,9 @@ const ZH_CN: Translations = {
   dockDoneBtn: '完成',
   dockSimGuardsInline: '当前守卫条件（点击直接切换）：',
   dockSimModeHint: '仿真模式只读推演（不改动拓扑，但可随时保留 AI 备注与提问）',
-  simRightPanelBoundaryHint: '主仿真控制与完整状态描述已停靠在画布下方；此处专注全局 Guard 矩阵与完整流转日志。',
+  simRightPanelBoundaryHint: '主流程推演、状态描述与步进控制统一在画布下方操作；此处专注全局守卫开关与完整执行日志。',
+  simGuardsEmpty: '当前状态机暂未声明 Guard 守卫条件。',
+  aiTargetNodeLabel: '针对节点',
   aiAskHeading: '向 AI 提问 / 备注（MCP 联动）',
   aiAskPlaceholder: '输入关于当前节点的问题或给 AI 的补充说明（回车保存到节点，通过 MCP 获取答复）...',
   aiAskSubmit: '记录并提问',
@@ -742,7 +746,9 @@ const YUE: Translations = {
   dockDoneBtn: '完成',
   dockSimGuardsInline: '當前守衛條件（撳掣直接切換）：',
   dockSimModeHint: '仿真模式唯讀推演（唔改拓撲，但可以照樣留 AI 備註同提問）',
-  simRightPanelBoundaryHint: '主仿真控制同完整狀態描述已經停靠喺畫布下面；呢度專注全局 Guard 開關同完整執行日誌。',
+  simRightPanelBoundaryHint: '主流程推演、狀態描述起步控制統一放喺畫布下面；呢度專注全局守衛開關同完整執行日誌。',
+  simGuardsEmpty: '而家呢個狀態機暫時冇設定 Guard 守衛條件。',
+  aiTargetNodeLabel: '針對節點',
   aiAskHeading: '問 AI / 留備註（MCP 聯動）',
   aiAskPlaceholder: '輸入關於呢個節點嘅問題或者補充畀 AI（Enter 記低到節點，經 MCP 等 AI 回覆）...',
   aiAskSubmit: '記低並提問',
@@ -1016,7 +1022,9 @@ const EN: Translations = {
   dockDoneBtn: 'Done',
   dockSimGuardsInline: 'Guards for this state (click to toggle):',
   dockSimModeHint: 'Simulation Mode is read-only for topology (AI notes & questions remain active)',
-  simRightPanelBoundaryHint: 'Live controls & full state descriptions are docked below the canvas; use this panel for the global Guard matrix & full execution log.',
+  simRightPanelBoundaryHint: 'Live controls, state description, and stepping live in the bottom dock; this panel focuses on global Guard switches & execution logs.',
+  simGuardsEmpty: 'No Guard conditions declared in this state machine.',
+  aiTargetNodeLabel: 'Target State',
   aiAskHeading: 'Ask AI / Note via MCP',
   aiAskPlaceholder: 'Ask a question about this state (Enter saves to node & queues for MCP answer)...',
   aiAskSubmit: 'Save & Ask',

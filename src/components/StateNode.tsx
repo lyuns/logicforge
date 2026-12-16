@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Pencil, Play, Sparkles, Zap } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
@@ -19,23 +19,8 @@ export const StateNode = memo(function StateNode({
     layoutDirection,
     isDimmed,
     isSimulateMode,
-    onUpdateAiPrompt,
     onRequestEdit,
   } = data;
-
-  const savedPrompt = config.meta?.aiPrompt ?? '';
-  const [promptDraft, setPromptDraft] = useState(savedPrompt);
-
-  useEffect(() => {
-    setPromptDraft(savedPrompt);
-  }, [savedPrompt]);
-
-  const commitPrompt = () => {
-    const trimmed = promptDraft.trim();
-    if (trimmed !== savedPrompt.trim()) {
-      onUpdateAiPrompt?.(stateId, trimmed);
-    }
-  };
 
   const isFinal = config.type === 'final';
   const isAsync = Boolean(config.meta?.isAsync);
@@ -43,7 +28,7 @@ export const StateNode = memo(function StateNode({
 
   const hasError = issues.some((i) => i.severity === 'error');
   const hasWarning = !hasError && issues.some((i) => i.severity === 'warning');
-  const hasPrompt = promptDraft.trim().length > 0;
+  const hasPrompt = Boolean(config.meta?.aiPrompt?.trim());
   const qaCount = config.meta?.aiQuestions?.length ?? 0;
   const hasPendingQa = Boolean(config.meta?.aiQuestions?.some((q) => q.status === 'pending'));
 
@@ -70,7 +55,7 @@ export const StateNode = memo(function StateNode({
   return (
     <div
       title={config.description || stateId}
-      className={`group relative h-[104px] w-[216px] transition-opacity duration-150 ${
+      className={`group relative h-[82px] w-[216px] transition-opacity duration-150 ${
         isDimmed ? 'opacity-30' : 'opacity-100'
       }`}
     >
@@ -120,6 +105,14 @@ export const StateNode = memo(function StateNode({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {hasPrompt && (
+              <span
+                title={config.meta?.aiPrompt}
+                className="inline-flex h-4 w-4 items-center justify-center rounded bg-violet-500/15 text-violet-600 dark:text-violet-300"
+              >
+                <Sparkles className="h-2.5 w-2.5" />
+              </span>
+            )}
             {qaCount > 0 && (
               <span
                 title={`AI Q&A (${qaCount})`}
@@ -153,7 +146,7 @@ export const StateNode = memo(function StateNode({
           </div>
         </div>
 
-        {/* Middle row: health warning OR active sim badge OR crisp 1-line description */}
+        {/* Middle row: health warning OR crisp 2-line business description + key metadata (glowing emerald border already signals active state) */}
         {issues.length > 0 ? (
           <div
             className={`mt-1.5 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
@@ -174,47 +167,17 @@ export const StateNode = memo(function StateNode({
               </span>
             )}
           </div>
-        ) : isSimActive ? (
-          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            {t.nodeSimActiveBadge}
-          </div>
         ) : (
-          <p className="mt-1 truncate text-[11px] text-slate-500 dark:text-slate-400">
+          <p
+            className={`mt-1 line-clamp-2 text-[11px] leading-snug ${
+              isSimActive
+                ? 'font-medium text-emerald-950 dark:text-emerald-100'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
             {config.description || (isFinal ? t.nodeFinalFallback : t.nodeAtomicFallback)}
           </p>
         )}
-      </div>
-
-      {/* Bottom inline AI Prompt input bar (nodrag nopan so user can type directly on canvas) */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        onMouseDown={(e) => e.stopPropagation()}
-        className={`nodrag nopan flex h-[28px] items-center gap-1.5 border-t px-2.5 transition-colors ${
-          hasPrompt
-            ? 'border-violet-500/30 bg-violet-500/10 dark:border-violet-500/30 dark:bg-violet-950/50'
-            : 'border-slate-200/80 bg-slate-50/80 dark:border-slate-800/90 dark:bg-slate-950/60'
-        }`}
-      >
-        <Sparkles
-          className={`h-3 w-3 shrink-0 ${
-            hasPrompt ? 'text-violet-500 dark:text-violet-400' : 'text-slate-400 dark:text-slate-500'
-          }`}
-        />
-        <input
-          type="text"
-          value={promptDraft}
-          onChange={(e) => setPromptDraft(e.target.value)}
-          onBlur={commitPrompt}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.currentTarget.blur();
-            }
-          }}
-          placeholder={t.nodeInlinePromptPlaceholder}
-          title={hasPrompt ? promptDraft : t.nodeAiPromptLabel}
-          className="nodrag nopan min-w-0 flex-1 bg-transparent text-[10.5px] text-slate-700 placeholder-slate-400 outline-none dark:text-violet-200 dark:placeholder-slate-500"
-        />
       </div>
       </div>
 

@@ -190,9 +190,12 @@ function CanvasInner({
   const skipCameraForStateRef = useRef<string | null>(null);
   const lastFollowedSimStateRef = useRef<string | null>(null);
 
-  // Clear hovered branch preview whenever simulation state or mode changes
+  // Clear stale hover/preview/selection whenever simulation steps or mode toggles so jumping
+  // from an upstream node to a downstream node NEVER leaves the newly centered canvas dimmed!
   useEffect(() => {
     setHoveredSimPreview(null);
+    setHoveredStateId(null);
+    setHoveredEdgeId(null);
   }, [simActiveState, isSimulateMode]);
 
   // Sync rename input whenever editing node changes
@@ -752,19 +755,31 @@ function CanvasInner({
     setEditTarget(null);
   };
 
-  const focusNode = useCallback(
-    (stateId: string, openInspect = true) => {
+  // Select a node while ALWAYS preserving the user's current Bottom Dock tab (only opens to `inspect` if dock was closed)
+  const selectNodePreservingTab = useCallback(
+    (stateId: string) => {
       if (!machine.states[stateId]) return;
       setSelectedStateId(stateId);
       setSelectedEdge(null);
-      if (openInspect) {
+      setEditTarget(null);
+      if (!isSimulateMode && !dockOpen) {
         setDockOpen(true);
         setDockCollapsed(false);
         setDockTab('inspect');
+      } else {
+        setDockCollapsed(false);
       }
-      focusNodeUpperThird(stateId, nodes, 340);
     },
-    [machine.states, nodes, focusNodeUpperThird],
+    [machine.states, isSimulateMode, dockOpen],
+  );
+
+  const focusNode = useCallback(
+    (stateId: string) => {
+      if (!machine.states[stateId]) return;
+      selectNodePreservingTab(stateId);
+      focusNodeUpperThird(stateId, nodesRef.current, 340);
+    },
+    [machine.states, selectNodePreservingTab, focusNodeUpperThird],
   );
 
   // Built-in HD SVG vector export preserving ELK orthogonal edge routes
@@ -914,8 +929,11 @@ function CanvasInner({
   }, [isSimulateMode, simActiveState, simEvents]);
 
   // Instant 60fps hover / selection focus isolation + live simulation animation overlay
-  const focusStateId = hoveredStateId ?? selectedStateId;
-  const focusEdgeId = hoveredEdgeId ?? liveSelectedEdge?.id ?? null;
+  // In Simulate Mode, do NOT dim the whole graph due to a stale `selectedStateId` from an earlier node!
+  const focusStateId = isSimulateMode ? hoveredStateId : (hoveredStateId ?? selectedStateId);
+  const focusEdgeId = isSimulateMode
+    ? hoveredEdgeId
+    : (hoveredEdgeId ?? liveSelectedEdge?.id ?? null);
 
   const displayEdges = useMemo(() => {
     const hasSimPreview = Boolean(isSimulateMode && hoveredSimPreview);
@@ -931,6 +949,13 @@ function CanvasInner({
         e.source === hoveredSimPreview!.source &&
         e.target === hoveredSimPreview!.target;
 
+      // Only OTHER outgoing branches from the active state turn gray/dimmed on option hover;
+      // upstream edges & unrelated edges stay untouched!
+      const isOtherOutgoingBranch =
+        hasSimPreview &&
+        e.source === hoveredSimPreview!.source &&
+        e.target !== hoveredSimPreview!.target;
+
       const isConnected = focusEdgeId
         ? e.id === focusEdgeId
         : focusStateId
@@ -938,21 +963,24 @@ function CanvasInner({
           : false;
 
       // When hovering an option button in Simulate Mode:
-      // ONLY that single target route animates & highlights; all other selectable branches stop & gray out!
-      // When mouse leaves: all selectable outgoing branches from simActiveState resume animation!
+      // - ONLY that single target route animates & highlights in emerald
+      // - Other outgoing branches from the active state stop animating & turn gray/dimmed
+      // - Upstream edges & nodes remain completely unchanged!
       const animated = hasSimPreview ? isPreviewMatch : isSelectableSimEdge;
       const isHighlighted = hasSimPreview ? isPreviewMatch : hasFocus && isConnected;
-      const isDimmed = hasSimPreview ? !isPreviewMatch : hasFocus && !isConnected;
+      const isDimmed = hasSimPreview ? isOtherOutgoingBranch : hasFocus && !isConnected;
       const isSimActiveSource = hasSimPreview ? isPreviewMatch : isSelectableSimEdge;
 
       const baseStroke = e.data?.baseStroke ?? e.data?.stroke ?? '#38bdf8';
       const stroke = isPreviewMatch
         ? '#10b981'
-        : hasSimPreview
+        : isOtherOutgoingBranch
           ? '#64748b'
-          : isSelectableSimEdge
-            ? '#10b981'
-            : baseStroke;
+          : hasSimPreview
+            ? baseStroke
+            : isSelectableSimEdge
+              ? '#10b981'
+              : baseStroke;
 
       return {
         ...e,
@@ -1071,44 +1099,54 @@ function CanvasInner({
     const questions = node.meta?.aiQuestions ?? [];
     return (
       <div className="mt-3 border-t border-slate-200/80 pt-2.5 dark:border-slate-800/80">
-        {/* Compact Horizontal 2-Column AI Collaboration Bar: AI Prompt Note | Ask AI (MCP) */}
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-          <div className="flex items-center gap-1.5 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] px-2 py-1 dark:border-violet-500/30 dark:bg-violet-950/25">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
-            <input
-              type="text"
-              value={node.meta?.aiPrompt ?? ''}
-              onChange={(e) => handleUpdateNodeAiPrompt(stateId, e.target.value)}
-              placeholder={t.nodeInlinePromptPlaceholder}
-              title={t.nodeAiPromptLabel}
-              className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 outline-none dark:text-violet-100 dark:placeholder-slate-500"
-            />
+        {/* Compact Horizontal AI Collaboration Bar: Target Node Badge + AI Prompt Note + Ask AI (MCP) */}
+        <div className="flex flex-col gap-2 md:flex-row md:items-center">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+              <Sparkles className="h-3 w-3" />
+              <span>{t.aiTargetNodeLabel}：</span>
+              <span>{stateId}</span>
+            </span>
           </div>
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleAddNodeQuestion(stateId, askAiDraft);
-            }}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1 dark:border-slate-700/80 dark:bg-slate-900/80"
-          >
-            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-cyan-500" />
-            <input
-              type="text"
-              value={askAiDraft}
-              onChange={(e) => setAskAiDraft(e.target.value)}
-              placeholder={t.aiAskPlaceholder}
-              className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 outline-none dark:text-slate-100 dark:placeholder-slate-500"
-            />
-            <button
-              type="submit"
-              disabled={!askAiDraft.trim()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-violet-600 px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-violet-500 disabled:opacity-40"
+          <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 md:grid-cols-2">
+            <div className="flex items-center gap-1.5 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] px-2 py-1 dark:border-violet-500/30 dark:bg-violet-950/25">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+              <input
+                type="text"
+                value={node.meta?.aiPrompt ?? ''}
+                onChange={(e) => handleUpdateNodeAiPrompt(stateId, e.target.value)}
+                placeholder={t.nodeInlinePromptPlaceholder}
+                title={t.nodeAiPromptLabel}
+                className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 outline-none dark:text-violet-100 dark:placeholder-slate-500"
+              />
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleAddNodeQuestion(stateId, askAiDraft);
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1 dark:border-slate-700/80 dark:bg-slate-900/80"
             >
-              <Send className="h-3 w-3" />
-              {t.aiAskSubmit}
-            </button>
-          </form>
+              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-cyan-500" />
+              <input
+                type="text"
+                value={askAiDraft}
+                onChange={(e) => setAskAiDraft(e.target.value)}
+                placeholder={t.aiAskPlaceholder}
+                className="min-w-0 flex-1 bg-transparent text-xs text-slate-800 placeholder-slate-400 outline-none dark:text-slate-100 dark:placeholder-slate-500"
+              />
+              <button
+                type="submit"
+                disabled={!askAiDraft.trim()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-violet-600 px-2 py-0.5 text-[11px] font-semibold text-white transition hover:bg-violet-500 disabled:opacity-40"
+              >
+                <Send className="h-3 w-3" />
+                {t.aiAskSubmit}
+              </button>
+            </form>
+          </div>
         </div>
 
         {/* Q&A Thread (only rendered when questions exist for this node) */}
@@ -1187,13 +1225,10 @@ function CanvasInner({
   };
 
   const displayNodes = useMemo(() => {
-    const hasSimPreview = Boolean(isSimulateMode && hoveredSimPreview);
-    const hasFocus = !hasSimPreview && Boolean(focusStateId || focusEdgeId);
+    // Do NOT dim upstream/other nodes when hovering a simulation option button (only non-hovered outgoing edges dim)
+    const hasFocus = !(isSimulateMode && hoveredSimPreview) && Boolean(focusStateId || focusEdgeId);
     const activeSet = new Set<string>();
-    if (hasSimPreview && hoveredSimPreview) {
-      activeSet.add(hoveredSimPreview.source);
-      activeSet.add(hoveredSimPreview.target);
-    } else if (hasFocus) {
+    if (hasFocus) {
       if (focusStateId) {
         activeSet.add(focusStateId);
         for (const e of edges) {
@@ -1216,10 +1251,11 @@ function CanvasInner({
         isSimActive: isSimulateMode && simActiveState === n.id,
         isSimVisited: isSimulateMode && simVisitedStates.has(n.id),
         issues: health?.nodeIssues[n.id] ?? [],
-        isDimmed: hasSimPreview || hasFocus ? !activeSet.has(n.id) : false,
+        isDimmed: hasFocus ? !activeSet.has(n.id) : false,
         isSimulateMode,
         onUpdateAiPrompt: handleUpdateNodeAiPrompt,
         onRequestEdit: handleRequestEditNode,
+        onSelectNode: selectNodePreservingTab,
       },
     }));
   }, [
@@ -1234,6 +1270,7 @@ function CanvasInner({
     hoveredSimPreview,
     handleUpdateNodeAiPrompt,
     handleRequestEditNode,
+    selectNodePreservingTab,
   ]);
 
   const handleEdgeClick: EdgeMouseHandler<StudioEdge> = (_e, edge) => {
@@ -1245,6 +1282,7 @@ function CanvasInner({
           firstItem.kind === 'after' ? `__AFTER_${firstItem.event}` : firstItem.event;
         const display =
           firstItem.kind === 'after' ? `⏱ after ${firstItem.event}ms` : firstItem.event;
+        setSelectedStateId(null);
         onSimSendEvent(rawTrigger, display);
         return;
       }
@@ -1252,9 +1290,13 @@ function CanvasInner({
     setSelectedEdge(edge);
     setSelectedStateId(null);
     setEditTarget(null);
-    setDockOpen(true);
-    setDockCollapsed(false);
-    setDockTab('inspect');
+    if (!isSimulateMode && !dockOpen) {
+      setDockOpen(true);
+      setDockCollapsed(false);
+      setDockTab('inspect');
+    } else {
+      setDockCollapsed(false);
+    }
   };
 
   // Simulation breadcrumb trail (oldest -> current)
@@ -1322,9 +1364,13 @@ function CanvasInner({
     return health.issues.filter((i) => i.stateId === selectedStateId);
   }, [selectedStateId, health]);
 
-  // Determine whether Bottom Dock is visible and which tab is currently active
+  // Determine whether Bottom Dock is visible, which tab is active, and which node the persistent AI bar targets
   const hasInspectSelection = Boolean((selectedStateId && selectedNodeConfig) || liveSelectedEdge?.data);
   const showBottomDock = isSimulateMode || dockOpen;
+  const aiTargetStateId =
+    (selectedStateId && machine.states[selectedStateId] ? selectedStateId : null) ??
+    (isSimulateMode && simActiveState && machine.states[simActiveState] ? simActiveState : null);
+  const aiTargetNode = aiTargetStateId ? machine.states[aiTargetStateId] : null;
   const effectiveDockTab: DockTab =
     dockTab === 'simulate' && !isSimulateMode
       ? hasInspectSelection
@@ -1583,12 +1629,7 @@ function CanvasInner({
           onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
           onEdgeMouseLeave={() => setHoveredEdgeId(null)}
           onNodeClick={(_e, node) => {
-            setSelectedStateId(node.id);
-            setSelectedEdge(null);
-            setEditTarget(null);
-            setDockOpen(true);
-            setDockCollapsed(false);
-            setDockTab('inspect');
+            selectNodePreservingTab(node.id);
           }}
           onEdgeClick={handleEdgeClick}
           onPaneClick={() => {
@@ -2053,6 +2094,9 @@ function CanvasInner({
                     disabled={!simCanStepBack}
                     onClick={() => {
                       setAutoPlaying(false);
+                      setSelectedStateId(null);
+                      setHoveredStateId(null);
+                      setHoveredEdgeId(null);
                       onSimStepBack();
                     }}
                     title={t.simStepBackTooltip}
@@ -2066,6 +2110,9 @@ function CanvasInner({
                     type="button"
                     onClick={() => {
                       setAutoPlaying(false);
+                      setSelectedStateId(null);
+                      setHoveredStateId(null);
+                      setHoveredEdgeId(null);
                       skipCameraForStateRef.current = null;
                       lastFollowedSimStateRef.current = null;
                       onSimReset();
@@ -2193,7 +2240,7 @@ function CanvasInner({
                             {idx > 0 && <ChevronRight className="h-3 w-3 opacity-45" />}
                             <button
                               type="button"
-                              onClick={() => focusNodeUpperThird(st, nodes, 320)}
+                              onClick={() => focusNode(st)}
                               className={`rounded px-1.5 py-0.5 font-mono transition ${
                                 idx === simTrail.length - 1
                                   ? 'bg-emerald-500/18 font-semibold text-emerald-700 dark:text-emerald-300'
@@ -2266,6 +2313,9 @@ function CanvasInner({
                                   onClick={() => {
                                     setAutoPlaying(false);
                                     setHoveredSimPreview(null);
+                                    setSelectedStateId(null);
+                                    setHoveredStateId(null);
+                                    setHoveredEdgeId(null);
                                     onSimSendEvent(rawTrigger, display);
                                   }}
                                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
@@ -2315,9 +2365,6 @@ function CanvasInner({
                     )}
                   </div>
                 </div>
-
-                {/* Unified Sleek AI Collaboration Strip (Prompt Note + Ask AI via MCP) */}
-                {renderNodeAiSection(simActiveState, activeSimNode)}
               </div>
               )}
 
@@ -2374,7 +2421,7 @@ function CanvasInner({
                             <button
                               key={`in-${inc.from}-${inc.event}-${idx}`}
                               type="button"
-                              onClick={() => focusNode(inc.from, true)}
+                              onClick={() => focusNode(inc.from)}
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
                             >
                               <span className="font-semibold text-cyan-600 dark:text-cyan-400">
@@ -2400,7 +2447,7 @@ function CanvasInner({
                             <button
                               key={`out-${out.to}-${out.event}-${idx}`}
                               type="button"
-                              onClick={() => focusNode(out.to, true)}
+                              onClick={() => focusNode(out.to)}
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
                             >
                               <span className="font-semibold">
@@ -2447,9 +2494,6 @@ function CanvasInner({
                     )}
                   </div>
                 </div>
-
-                {/* Unified Sleek AI Collaboration Strip (Prompt Note + Ask AI via MCP) */}
-                {renderNodeAiSection(selectedStateId, selectedNodeConfig)}
               </div>
               )}
 
@@ -2459,7 +2503,7 @@ function CanvasInner({
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <button
                       type="button"
-                      onClick={() => focusNode(liveSelectedEdge.data!.sourceState, true)}
+                      onClick={() => focusNode(liveSelectedEdge.data!.sourceState)}
                       className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-cyan-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-slate-700"
                     >
                       {liveSelectedEdge.data.sourceState}
@@ -2467,7 +2511,7 @@ function CanvasInner({
                     <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                     <button
                       type="button"
-                      onClick={() => focusNode(liveSelectedEdge.data!.targetState, true)}
+                      onClick={() => focusNode(liveSelectedEdge.data!.targetState)}
                       className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-cyan-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-slate-700"
                     >
                       {liveSelectedEdge.data.targetState}
@@ -2530,7 +2574,7 @@ function CanvasInner({
                       {health.issues.map((issue, idx) => (
                         <div
                           key={`${issue.code}-${issue.stateId ?? idx}-${idx}`}
-                          onClick={() => issue.stateId && focusNode(issue.stateId, true)}
+                          onClick={() => issue.stateId && focusNode(issue.stateId)}
                           className={`flex items-start gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
                             issue.stateId
                               ? 'cursor-pointer hover:brightness-95 dark:hover:brightness-110'
@@ -2567,6 +2611,9 @@ function CanvasInner({
                   )}
                 </div>
               )}
+
+              {/* Persistent Node AI Collaboration Strip: available across ALL bottom tabs for any clicked/active node */}
+              {aiTargetStateId && aiTargetNode && renderNodeAiSection(aiTargetStateId, aiTargetNode)}
             </div>
           )}
         </div>
