@@ -50,6 +50,42 @@ pub struct UpdateIdeaMachineArgs {
     pub machine: Value,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListPendingQuestionsArgs {
+    #[schemars(
+        description = "Optional idea ID to filter pending node questions. Omit to inspect all ideas."
+    )]
+    #[serde(default, rename = "ideaId")]
+    pub idea_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct AnswerNodeQuestionArgs {
+    #[schemars(description = "Idea ID containing the target state node (e.g. 'idea-001')")]
+    #[serde(rename = "ideaId")]
+    pub idea_id: String,
+    #[schemars(description = "Target state node ID inside machine.states (e.g. 'PAYING')")]
+    #[serde(rename = "stateId")]
+    pub state_id: String,
+    #[schemars(
+        description = "Optional question ID from list_pending_questions. If omitted, answers the latest pending question on that node."
+    )]
+    #[serde(default, rename = "questionId")]
+    pub question_id: Option<String>,
+    #[schemars(description = "Detailed answer to write back into the node's Q&A thread")]
+    pub answer: String,
+    #[schemars(
+        description = "Optional updated business description to write directly onto the state node"
+    )]
+    #[serde(default, rename = "updatedDescription")]
+    pub updated_description: Option<String>,
+    #[schemars(
+        description = "Optional updated meta.aiPrompt note to write onto the state node"
+    )]
+    #[serde(default, rename = "updatedAiPrompt")]
+    pub updated_ai_prompt: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct LogicForgeMcpServer {
     store: Arc<IdeaStore>,
@@ -181,6 +217,56 @@ impl LogicForgeMcpServer {
         }))
         .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
+        Ok(CallToolResult::success(vec![ContentBlock::text(payload)]))
+    }
+
+    #[tool(
+        name = "list_pending_questions",
+        description = "List all pending user questions attached to state nodes (meta.aiQuestions) across local ideas or for a specific ideaId, so you can answer them directly into the state machine with answer_node_question."
+    )]
+    async fn list_pending_questions(
+        &self,
+        Parameters(args): Parameters<ListPendingQuestionsArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let items = self
+            .store
+            .list_pending_questions(args.idea_id.as_deref())
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        let payload = serde_json::to_string_pretty(&json!({
+            "count": items.len(),
+            "pendingQuestions": items,
+        }))
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(payload)]))
+    }
+
+    #[tool(
+        name = "answer_node_question",
+        description = "Write a structured AI answer back to a state node's meta.aiQuestions thread (and optionally update the node's description or meta.aiPrompt). Immediately triggers hot-reload in LogicForge Desktop."
+    )]
+    async fn answer_node_question(
+        &self,
+        Parameters(args): Parameters<AnswerNodeQuestionArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let updated = self
+            .store
+            .answer_node_question(
+                &args.idea_id,
+                &args.state_id,
+                args.question_id.as_deref(),
+                args.answer,
+                args.updated_description,
+                args.updated_ai_prompt,
+            )
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        let health = analyze_machine_health(&updated.machine);
+        let payload = serde_json::to_string_pretty(&json!({
+            "answered": true,
+            "ideaId": updated.id,
+            "stateId": args.state_id,
+            "health": health,
+        }))
+        .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(payload)]))
     }
 }

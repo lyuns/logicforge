@@ -17,10 +17,23 @@ export interface NodePosition {
   y: number;
 }
 
+export type NodeQuestionStatus = 'pending' | 'answered';
+
+export interface NodeAiQuestion {
+  id: string;
+  question: string;
+  answer?: string;
+  status: NodeQuestionStatus;
+  createdAt: string;
+  answeredAt?: string;
+  answeredBy?: string;
+}
+
 export interface StateMeta {
   isAsync?: boolean;
   timeoutMs?: number;
   aiPrompt?: string;
+  aiQuestions?: NodeAiQuestion[];
   position?: NodePosition;
   tags?: string[];
   [key: string]: unknown;

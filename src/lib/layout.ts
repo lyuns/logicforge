@@ -26,7 +26,9 @@ export interface StateNodeData extends Record<string, unknown> {
   issues: HealthIssue[];
   layoutDirection: LayoutDirection;
   isDimmed?: boolean;
+  isSimulateMode?: boolean;
   onUpdateAiPrompt?: (stateId: string, aiPrompt: string) => void;
+  onRequestEdit?: (stateId: string) => void;
 }
 
 export interface BundledTransitionItem {
@@ -58,6 +60,8 @@ export interface TransitionEdgeData extends Record<string, unknown> {
   labelDensity?: LabelDensity;
   isHighlighted?: boolean;
   isDimmed?: boolean;
+  isSimulateMode?: boolean;
+  onRequestEditEdge?: (edgeId: string) => void;
 }
 
 export type StudioNode = Node<StateNodeData, 'stateNode'>;

@@ -193,6 +193,38 @@ export interface Translations {
   simDoneHint: string;
   simNextEventsHint: string;
   simGuardBlocked: string;
+  nodeEditBtnTooltip: string;
+  edgeEditBtnTooltip: string;
+  dockTabSimulate: string;
+  dockTabInspectNode: (id: string) => string;
+  dockTabInspectEdge: (src: string, dst: string) => string;
+  dockTabHealth: string;
+  dockExpand: string;
+  dockClose: string;
+  dockEditNodeBtn: string;
+  dockEditEdgeBtn: string;
+  dockSwitchDesignToEdit: string;
+  dockFocusNodeBtn: string;
+  dockFitAllBtn: string;
+  dockStepCount: (n: number) => string;
+  dockIncomingLabel: string;
+  dockOutgoingLabel: string;
+  dockNoTransitions: string;
+  dockNoDesc: string;
+  dockDoneBtn: string;
+  dockSimGuardsInline: string;
+  dockSimModeHint: string;
+  simRightPanelBoundaryHint: string;
+  aiAskHeading: string;
+  aiAskPlaceholder: string;
+  aiAskSubmit: string;
+  aiAskPendingBadge: string;
+  aiAskAnsweredBadge: string;
+  aiAskCopyMcpPrompt: string;
+  aiAskCopiedMcpPrompt: string;
+  aiAskApplyToDesc: string;
+  aiAskDeleteTitle: string;
+  aiAskPromptTemplate: (ideaId: string, stateId: string, question: string) => string;
 
   // Right Panel
   tabJson: string;
@@ -408,9 +440,42 @@ const ZH_CN: Translations = {
   simReset: '重来',
   simTrailLabel: '已走路径：',
   simDoneMessage: (state) => `已到达终态「${state}」，本轮闭环推演完成！`,
-  simDoneHint: '可在右侧切换 Guard 开关，点击“重来”体验异常/重试分支',
+  simDoneHint: '可在下方或右侧切换 Guard 开关，点击“重来”体验异常/重试分支',
   simNextEventsHint: '下一步可触发事件（点击下方按钮，或直接点击画布上的绿色高亮连线）：',
   simGuardBlocked: '(Guard 拦截)',
+  nodeEditBtnTooltip: '编辑此节点',
+  edgeEditBtnTooltip: '编辑此连线',
+  dockTabSimulate: '仿真控制',
+  dockTabInspectNode: (id) => `节点：${id}`,
+  dockTabInspectEdge: (src, dst) => `连线：${src} → ${dst}`,
+  dockTabHealth: '逻辑体检',
+  dockExpand: '展开',
+  dockClose: '关闭',
+  dockEditNodeBtn: '编辑节点',
+  dockEditEdgeBtn: '编辑连线',
+  dockSwitchDesignToEdit: '切回设计并编辑',
+  dockFocusNodeBtn: '定位当前',
+  dockFitAllBtn: '全景视图',
+  dockStepCount: (n) => `第 ${n} 步`,
+  dockIncomingLabel: '入边来源',
+  dockOutgoingLabel: '出边流向',
+  dockNoTransitions: '暂无',
+  dockNoDesc: '暂无业务含义描述，点击右上角“编辑节点”或节点旁的铅笔图标补充。',
+  dockDoneBtn: '完成',
+  dockSimGuardsInline: '当前守卫条件（点击直接切换）：',
+  dockSimModeHint: '仿真模式只读推演（不改动拓扑，但可随时保留 AI 备注与提问）',
+  simRightPanelBoundaryHint: '主仿真控制与完整状态描述已停靠在画布下方；此处专注全局 Guard 矩阵与完整流转日志。',
+  aiAskHeading: '向 AI 提问 / 备注（MCP 联动）',
+  aiAskPlaceholder: '输入关于当前节点的问题或给 AI 的补充说明（回车保存到节点，通过 MCP 获取答复）...',
+  aiAskSubmit: '记录并提问',
+  aiAskPendingBadge: '待 AI 通过 MCP 回复',
+  aiAskAnsweredBadge: 'AI 已通过 MCP 回复',
+  aiAskCopyMcpPrompt: '复制 MCP 提问指令',
+  aiAskCopiedMcpPrompt: '已复制给 AI',
+  aiAskApplyToDesc: '追加到业务描述',
+  aiAskDeleteTitle: '删除此条问答',
+  aiAskPromptTemplate: (ideaId, stateId, question) =>
+    `请使用 logicforge MCP 读取思路 ${ideaId} 的待处理问题（调用 list_pending_questions / get_idea），结合节点 ${stateId} 的上下文回答我的问题：「${question}」，并调用 answer_node_question 将结论写回该节点。`,
 
   tabJson: 'JSON',
   tabSimulate: '仿真',
@@ -647,9 +712,42 @@ const YUE: Translations = {
   simReset: '重來',
   simTrailLabel: '行過路徑：',
   simDoneMessage: (state) => `已經去到終態「${state}」，呢轉閉環推演搞掂！`,
-  simDoneHint: '可以喺右邊撥下 Guard 開關，撳「重來」試下異常/重試分支',
+  simDoneHint: '可以喺下面或者右邊撥下 Guard 開關，撳「重來」試下異常/重試分支',
   simNextEventsHint: '下一步可以觸發嘅事件（撳下面掣，或者直接撳畫布條綠色高亮連線）：',
   simGuardBlocked: '(Guard 截住咗)',
+  nodeEditBtnTooltip: '編輯呢個節點',
+  edgeEditBtnTooltip: '編輯呢條連線',
+  dockTabSimulate: '仿真控制',
+  dockTabInspectNode: (id) => `節點：${id}`,
+  dockTabInspectEdge: (src, dst) => `連線：${src} → ${dst}`,
+  dockTabHealth: '邏輯體檢',
+  dockExpand: '展開',
+  dockClose: '關閉',
+  dockEditNodeBtn: '編輯節點',
+  dockEditEdgeBtn: '編輯連線',
+  dockSwitchDesignToEdit: '返去設計再編輯',
+  dockFocusNodeBtn: '定位當前',
+  dockFitAllBtn: '全景視圖',
+  dockStepCount: (n) => `第 ${n} 步`,
+  dockIncomingLabel: '入邊來源',
+  dockOutgoingLabel: '出邊流向',
+  dockNoTransitions: '冇',
+  dockNoDesc: '暫時冇業務含義描述，撳「編輯節點」或者節點旁邊枝鉛筆補充。',
+  dockDoneBtn: '完成',
+  dockSimGuardsInline: '當前守衛條件（撳掣直接切換）：',
+  dockSimModeHint: '仿真模式唯讀推演（唔改拓撲，但可以照樣留 AI 備註同提問）',
+  simRightPanelBoundaryHint: '主仿真控制同完整狀態描述已經停靠喺畫布下面；呢度專注全局 Guard 開關同完整執行日誌。',
+  aiAskHeading: '問 AI / 留備註（MCP 聯動）',
+  aiAskPlaceholder: '輸入關於呢個節點嘅問題或者補充畀 AI（Enter 記低到節點，經 MCP 等 AI 回覆）...',
+  aiAskSubmit: '記低並提問',
+  aiAskPendingBadge: '等 AI 經 MCP 回覆',
+  aiAskAnsweredBadge: 'AI 經 MCP 回覆咗',
+  aiAskCopyMcpPrompt: '複製 MCP 提問指令',
+  aiAskCopiedMcpPrompt: '已經複製畀 AI',
+  aiAskApplyToDesc: '加入去業務描述',
+  aiAskDeleteTitle: '刪除呢條問答',
+  aiAskPromptTemplate: (ideaId, stateId, question) =>
+    `請用 logicforge MCP 讀取思路 ${ideaId} 嘅待處理問題（呼叫 list_pending_questions / get_idea），結合節點 ${stateId} 嘅上下文回答我嘅問題：「${question}」，再用 answer_node_question 將答覆寫返入呢個節點。`,
 
   tabJson: 'JSON',
   tabSimulate: '仿真',
@@ -886,9 +984,42 @@ const EN: Translations = {
   simReset: 'Reset',
   simTrailLabel: 'Path:',
   simDoneMessage: (state) => `Reached terminal state "${state}" — simulation complete!`,
-  simDoneHint: 'Toggle Guards on the right and click Reset to test error & retry branches.',
+  simDoneHint: 'Toggle Guards below or in the right panel and click Reset to test error & retry branches.',
   simNextEventsHint: 'Next triggerable events (click a button below, or click any green active edge on canvas):',
   simGuardBlocked: '(Guard blocked)',
+  nodeEditBtnTooltip: 'Edit this state',
+  edgeEditBtnTooltip: 'Edit this transition',
+  dockTabSimulate: 'Simulate',
+  dockTabInspectNode: (id) => `State: ${id}`,
+  dockTabInspectEdge: (src, dst) => `Edge: ${src} → ${dst}`,
+  dockTabHealth: 'Health',
+  dockExpand: 'Expand',
+  dockClose: 'Close',
+  dockEditNodeBtn: 'Edit State',
+  dockEditEdgeBtn: 'Edit Edge',
+  dockSwitchDesignToEdit: 'Switch to Design to Edit',
+  dockFocusNodeBtn: 'Locate Active',
+  dockFitAllBtn: 'Fit All',
+  dockStepCount: (n) => `Step ${n}`,
+  dockIncomingLabel: 'Incoming',
+  dockOutgoingLabel: 'Outgoing',
+  dockNoTransitions: 'None',
+  dockNoDesc: 'No business description yet. Click "Edit State" or the pencil icon on the node to add one.',
+  dockDoneBtn: 'Done',
+  dockSimGuardsInline: 'Guards for this state (click to toggle):',
+  dockSimModeHint: 'Simulation Mode is read-only for topology (AI notes & questions remain active)',
+  simRightPanelBoundaryHint: 'Live controls & full state descriptions are docked below the canvas; use this panel for the global Guard matrix & full execution log.',
+  aiAskHeading: 'Ask AI / Note via MCP',
+  aiAskPlaceholder: 'Ask a question about this state (Enter saves to node & queues for MCP answer)...',
+  aiAskSubmit: 'Save & Ask',
+  aiAskPendingBadge: 'Pending AI via MCP',
+  aiAskAnsweredBadge: 'Answered via MCP',
+  aiAskCopyMcpPrompt: 'Copy MCP Prompt',
+  aiAskCopiedMcpPrompt: 'Copied for AI',
+  aiAskApplyToDesc: 'Append to Description',
+  aiAskDeleteTitle: 'Delete Q&A item',
+  aiAskPromptTemplate: (ideaId, stateId, question) =>
+    `Please use the logicforge MCP server to inspect idea "${ideaId}" (call list_pending_questions / get_idea), answer my question about state "${stateId}": "${question}", and call answer_node_question to write the answer back into the state machine.`,
 
   tabJson: 'JSON',
   tabSimulate: 'Simulate',

@@ -273,7 +273,7 @@ LOGICFORGE_DATA_DIR = "${dataDir}"`;
           <div>
             {t.mcpToolsSummaryLabel}
             <span className="ml-1 font-mono text-slate-800 dark:text-slate-200">
-              list_ideas · get_idea · create_idea · update_idea_machine · analyze_machine_health
+              list_ideas · get_idea · create_idea · update_idea_machine · analyze_machine_health · list_pending_questions · answer_node_question
             </span>
           </div>
           <div className="mt-1 text-[10.5px] text-slate-500">{t.mcpPathTip}</div>

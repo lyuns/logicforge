@@ -167,6 +167,54 @@ pub struct NodePosition {
     pub y: f64,
 }
 
+/// Resolution status for an AI question attached to a specific state node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NodeQuestionStatus {
+    Pending,
+    Answered,
+}
+
+impl Default for NodeQuestionStatus {
+    fn default() -> Self {
+        Self::Pending
+    }
+}
+
+/// Interactive Q&A item attached to a state node so users can ask Codex / Claude
+/// questions directly on a state and receive structured answers back via MCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeAiQuestion {
+    pub id: String,
+    pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(default)]
+    pub status: NodeQuestionStatus,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(default, rename = "answeredAt", skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<String>,
+    #[serde(default, rename = "answeredBy", skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+}
+
+/// Flattened pending question item returned by MCP `list_pending_questions`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PendingQuestionEntry {
+    #[serde(rename = "ideaId")]
+    pub idea_id: String,
+    #[serde(rename = "ideaTitle")]
+    pub idea_title: String,
+    #[serde(rename = "stateId")]
+    pub state_id: String,
+    #[serde(default, rename = "stateDescription", skip_serializing_if = "Option::is_none")]
+    pub state_description: Option<String>,
+    #[serde(default, rename = "stateAiPrompt", skip_serializing_if = "Option::is_none")]
+    pub state_ai_prompt: Option<String>,
+    pub question: NodeAiQuestion,
+}
+
 /// Domain metadata attached to a state node (used by static analyzer, AI prompts & canvas badges).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StateMeta {
@@ -176,6 +224,8 @@ pub struct StateMeta {
     pub timeout_ms: Option<u64>,
     #[serde(default, rename = "aiPrompt", skip_serializing_if = "Option::is_none")]
     pub ai_prompt: Option<String>,
+    #[serde(default, rename = "aiQuestions", skip_serializing_if = "Vec::is_empty")]
+    pub ai_questions: Vec<NodeAiQuestion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<NodePosition>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

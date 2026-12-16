@@ -664,6 +664,16 @@ export function App() {
     syncSandboxUI(sb);
   };
 
+  const handleSimStartFrom = useCallback(
+    (stateId: string) => {
+      const sb = sandboxRef.current;
+      if (!sb) return;
+      sb.startFrom(stateId);
+      syncSandboxUI(sb);
+    },
+    [syncSandboxUI],
+  );
+
   const handleSimReset = () => {
     if (!draftMachine) return;
     rebuildSandbox(draftMachine, sandboxRef.current?.getGuardValues());
@@ -1035,6 +1045,7 @@ export function App() {
             <>
               <CanvasWorkspace
                 theme={theme}
+                ideaId={activeDoc.id}
                 machine={draftMachine}
                 health={health}
                 isSimulateMode={isSimulateMode}
@@ -1042,8 +1053,11 @@ export function App() {
                 simDone={simDone}
                 simVisitedStates={isSimulateMode ? simVisited : new Set()}
                 simEvents={simEvents}
+                simGuardValues={simGuardValues}
                 simLogs={simLogs}
+                onSimToggleGuard={handleSimToggleGuard}
                 onSimSendEvent={handleSimSendEvent}
+                onSimStartFrom={handleSimStartFrom}
                 onSimReset={handleSimReset}
                 onChangeMachine={handleMachineEdit}
               />

@@ -11,7 +11,8 @@ use crate::analyzer::{analyze_machine_health, summarize_health};
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
     validate_idea_id, CreateIdeaInput, IdeaDocument, IdeaSnapshot, IdeaSnapshotMeta, IdeaSummary,
-    IdeaWithHealth, LastModifiedBy, StateMachineConfig, UpdateIdeaInput,
+    IdeaWithHealth, LastModifiedBy, NodeAiQuestion, NodeQuestionStatus, PendingQuestionEntry,
+    StateMachineConfig, StateMeta, UpdateIdeaInput,
 };
 
 static ATOMIC_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -378,6 +379,136 @@ impl IdeaStore {
                 ..Default::default()
             },
         )
+    }
+
+    /// Lists all pending node AI questions across all ideas (or a single `idea_id`).
+    pub fn list_pending_questions(
+        &self,
+        idea_id: Option<&str>,
+    ) -> CoreResult<Vec<PendingQuestionEntry>> {
+        let _mem_guard = self.lock.read().expect("idea store rwlock poisoned");
+        let _file_guard = FileLockGuard::acquire_shared(&self.lock_file_path)?;
+
+        let docs: Vec<IdeaDocument> = if let Some(id) = idea_id {
+            vec![self.read_doc_unlocked(id)?]
+        } else {
+            let mut out = Vec::new();
+            for entry in fs::read_dir(&self.ideas_dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if name.starts_with('.') || !name.ends_with(".json") || !path.is_file() {
+                    continue;
+                }
+                if let Ok(raw) = fs::read_to_string(&path) {
+                    if let Ok(doc) = serde_json::from_str::<IdeaDocument>(&raw) {
+                        out.push(doc);
+                    }
+                }
+            }
+            out.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            out
+        };
+
+        let mut pending = Vec::new();
+        for doc in docs {
+            for (state_id, state) in &doc.machine.states {
+                let Some(meta) = &state.meta else {
+                    continue;
+                };
+                for q in &meta.ai_questions {
+                    if q.status == NodeQuestionStatus::Pending {
+                        pending.push(PendingQuestionEntry {
+                            idea_id: doc.id.clone(),
+                            idea_title: doc.title.clone(),
+                            state_id: state_id.clone(),
+                            state_description: state.description.clone(),
+                            state_ai_prompt: meta.ai_prompt.clone(),
+                            question: q.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(pending)
+    }
+
+    /// Writes an AI answer directly back to a state node's `meta.aiQuestions` (and optionally
+    /// updates the node's description or `meta.aiPrompt`), triggering live desktop hot-reload.
+    pub fn answer_node_question(
+        &self,
+        idea_id: &str,
+        state_id: &str,
+        question_id: Option<&str>,
+        answer: String,
+        updated_description: Option<String>,
+        updated_ai_prompt: Option<String>,
+    ) -> CoreResult<IdeaDocument> {
+        let _mem_guard = self.lock.write().expect("idea store rwlock poisoned");
+        let _file_guard = FileLockGuard::acquire_exclusive(&self.lock_file_path)?;
+
+        let mut doc = self.read_doc_unlocked(idea_id)?;
+        let _ = self.capture_snapshot_unlocked(&doc, "auto-before-mcp-answer-question");
+
+        let state = doc
+            .machine
+            .states
+            .get_mut(state_id)
+            .ok_or_else(|| CoreError::Validation(format!("state '{state_id}' does not exist")))?;
+
+        let now = Utc::now().to_rfc3339();
+        let meta = state.meta.get_or_insert_with(StateMeta::default);
+
+        let target_question = if let Some(qid) = question_id {
+            meta.ai_questions.iter_mut().find(|q| q.id == qid)
+        } else {
+            meta.ai_questions
+                .iter_mut()
+                .rev()
+                .find(|q| q.status == NodeQuestionStatus::Pending)
+        };
+
+        if let Some(q) = target_question {
+            q.answer = Some(answer);
+            q.status = NodeQuestionStatus::Answered;
+            q.answered_at = Some(now.clone());
+            q.answered_by = Some("claude-mcp".to_string());
+        } else {
+            let seq = ATOMIC_SEQ.fetch_add(1, Ordering::Relaxed);
+            meta.ai_questions.push(NodeAiQuestion {
+                id: format!("q-mcp-{seq}"),
+                question: "AI architecture note".to_string(),
+                answer: Some(answer),
+                status: NodeQuestionStatus::Answered,
+                created_at: now.clone(),
+                answered_at: Some(now.clone()),
+                answered_by: Some("claude-mcp".to_string()),
+            });
+        }
+
+        if let Some(desc) = updated_description {
+            if !desc.trim().is_empty() {
+                state.description = Some(desc);
+            }
+        }
+        if let Some(prompt) = updated_ai_prompt {
+            let trimmed = prompt.trim();
+            if trimmed.is_empty() {
+                meta.ai_prompt = None;
+            } else {
+                meta.ai_prompt = Some(trimmed.to_string());
+            }
+        }
+
+        doc.updated_at = now;
+        doc.last_modified_by = LastModifiedBy::ClaudeMcp;
+        doc.validate()?;
+
+        let path = self.resolve_idea_path(idea_id)?;
+        Self::write_json_atomic(&self.ideas_dir, &path, &doc)?;
+        Ok(doc)
     }
 
     /// Deletes an idea JSON file from `./ideas/`.

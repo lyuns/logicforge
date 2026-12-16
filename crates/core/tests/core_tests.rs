@@ -421,3 +421,106 @@ fn storage_is_thread_safe_under_concurrent_updates() {
         8
     );
 }
+
+#[test]
+fn node_ai_questions_queue_and_mcp_answer_roundtrip() {
+    use logicforge_core::{NodeAiQuestion, NodeQuestionStatus};
+
+    let tmp = TempDir::new().expect("temp dir");
+    let store = IdeaStore::new(tmp.path()).expect("init store");
+
+    let mut machine = StateMachineConfig {
+        id: "payment_qa".to_string(),
+        initial: "PAYING".to_string(),
+        description: None,
+        context: None,
+        states: BTreeMap::from([
+            (
+                "PAYING".to_string(),
+                StateNodeConfig {
+                    description: Some("Initial payment processing".to_string()),
+                    meta: Some(StateMeta {
+                        is_async: true,
+                        ..Default::default()
+                    }),
+                    on: BTreeMap::from([
+                        ("SUCCESS".to_string(), transition("PAID")),
+                        ("ERROR".to_string(), transition("PAID")),
+                        ("TIMEOUT".to_string(), transition("PAID")),
+                    ]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "PAID".to_string(),
+                StateNodeConfig {
+                    node_type: StateNodeType::Final,
+                    ..Default::default()
+                },
+            ),
+        ]),
+    };
+    if let Some(paying) = machine.states.get_mut("PAYING") {
+        let meta = paying.meta.get_or_insert_with(StateMeta::default);
+        meta.ai_questions.push(NodeAiQuestion {
+            id: "q-001".to_string(),
+            question: "Should timeout trigger idempotent reconciliation first?".to_string(),
+            answer: None,
+            status: NodeQuestionStatus::Pending,
+            created_at: "2026-12-16T08:00:00Z".to_string(),
+            answered_at: None,
+            answered_by: None,
+        });
+    }
+
+    store
+        .create_idea(CreateIdeaInput {
+            id: Some("idea-qa".to_string()),
+            title: "Payment Q&A".to_string(),
+            raw_idea: "Test MCP Q&A".to_string(),
+            last_modified_by: LastModifiedBy::User,
+            machine,
+        })
+        .expect("create idea");
+
+    let pending = store
+        .list_pending_questions(Some("idea-qa"))
+        .expect("list pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].state_id, "PAYING");
+    assert_eq!(pending[0].question.id, "q-001");
+
+    let updated = store
+        .answer_node_question(
+            "idea-qa",
+            "PAYING",
+            Some("q-001"),
+            "Yes, query payment gateway by idempotencyKey before retrying.".to_string(),
+            Some("等待支付通道返回（超时需幂等查单）".to_string()),
+            Some("必须先幂等查单再决定是否重试".to_string()),
+        )
+        .expect("answer question");
+
+    assert_eq!(updated.last_modified_by, LastModifiedBy::ClaudeMcp);
+    let paying = &updated.machine.states["PAYING"];
+    assert_eq!(
+        paying.description.as_deref(),
+        Some("等待支付通道返回（超时需幂等查单）")
+    );
+    let meta = paying.meta.as_ref().expect("meta exists");
+    assert_eq!(
+        meta.ai_prompt.as_deref(),
+        Some("必须先幂等查单再决定是否重试")
+    );
+    assert_eq!(meta.ai_questions[0].status, NodeQuestionStatus::Answered);
+    assert!(meta.ai_questions[0]
+        .answer
+        .as_deref()
+        .unwrap_or("")
+        .contains("idempotencyKey"));
+
+    let remaining = store
+        .list_pending_questions(Some("idea-qa"))
+        .expect("list pending after answer");
+    assert!(remaining.is_empty());
+}

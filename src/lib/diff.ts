@@ -168,6 +168,12 @@ export function formatClaudeFeedbackMarkdown(
     .map(([stateId, node]) => ({ stateId, prompt: node.meta?.aiPrompt?.trim() ?? '' }))
     .filter((entry) => entry.prompt.length > 0);
 
+  const pendingQuestions = Object.entries(current.states ?? {}).flatMap(([stateId, node]) =>
+    (node.meta?.aiQuestions ?? [])
+      .filter((q) => q.status === 'pending')
+      .map((q) => ({ stateId, id: q.id, question: q.question })),
+  );
+
   const lines = [
     strings
       ? strings.header(idea.id, idea.title)
@@ -182,6 +188,14 @@ export function formatClaudeFeedbackMarkdown(
       '',
       strings?.sectionAiPrompts ?? '### Node AI Prompt Notes',
       ...promptEntries.map((e) => `- **\`${e.stateId}\`**: ${e.prompt}`),
+    );
+  }
+
+  if (pendingQuestions.length > 0) {
+    lines.push(
+      '',
+      '### Pending Node Questions (please answer via MCP `answer_node_question`)',
+      ...pendingQuestions.map((q) => `- **\`${q.stateId}\`** (\`${q.id}\`): ${q.question}`),
     );
   }
 

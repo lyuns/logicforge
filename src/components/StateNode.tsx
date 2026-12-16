@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Play, Sparkles, Zap } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Pencil, Play, Sparkles, Zap } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 import type { StudioNode } from '../lib/layout';
 
@@ -18,7 +18,9 @@ export const StateNode = memo(function StateNode({
     issues,
     layoutDirection,
     isDimmed,
+    isSimulateMode,
     onUpdateAiPrompt,
+    onRequestEdit,
   } = data;
 
   const savedPrompt = config.meta?.aiPrompt ?? '';
@@ -42,6 +44,8 @@ export const StateNode = memo(function StateNode({
   const hasError = issues.some((i) => i.severity === 'error');
   const hasWarning = !hasError && issues.some((i) => i.severity === 'warning');
   const hasPrompt = promptDraft.trim().length > 0;
+  const qaCount = config.meta?.aiQuestions?.length ?? 0;
+  const hasPendingQa = Boolean(config.meta?.aiQuestions?.some((q) => q.status === 'pending'));
 
   const borderClass = isSimActive
     ? 'border-emerald-500 ring-2 ring-emerald-500/35 sim-active-node'
@@ -66,18 +70,39 @@ export const StateNode = memo(function StateNode({
   return (
     <div
       title={config.description || stateId}
-      className={`relative flex h-[104px] w-[216px] flex-col justify-between overflow-hidden rounded-xl border shadow-sm transition-all duration-150 ${borderClass} ${bgClass} ${
+      className={`group relative h-[104px] w-[216px] transition-opacity duration-150 ${
         isDimmed ? 'opacity-30' : 'opacity-100'
       }`}
     >
+      {/* Subtle on-demand Edit trigger anchored to node corner (Design Mode only) */}
+      {!isSimulateMode && onRequestEdit && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRequestEdit(stateId);
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          title={t.nodeEditBtnTooltip}
+          className={`nodrag nopan absolute -right-2 -top-2 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-md transition-all hover:scale-105 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-cyan-400 dark:hover:bg-cyan-950 dark:hover:text-cyan-300 ${
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          <Pencil className="h-3 w-3" />
+        </button>
+      )}
+
       <Handle
         type="target"
         position={isDown ? Position.Top : Position.Left}
         className="!h-2.5 !w-2.5 !border-2 !border-white dark:!border-slate-950 !bg-cyan-500"
       />
 
-      {/* Main state card body */}
-      <div className="px-3 pt-2 pb-1">
+      <div
+        className={`flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border shadow-sm transition-all duration-150 ${borderClass} ${bgClass}`}
+      >
+        {/* Main state card body */}
+        <div className="px-3 pt-2 pb-1">
         {/* Top row: crisp bold state name + compact semantic badge */}
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex min-w-0 items-center gap-1.5">
@@ -95,6 +120,18 @@ export const StateNode = memo(function StateNode({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {qaCount > 0 && (
+              <span
+                title={`AI Q&A (${qaCount})`}
+                className={`inline-flex items-center rounded px-1 py-0.5 font-mono text-[9.5px] font-bold ${
+                  hasPendingQa
+                    ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    : 'bg-emerald-500/18 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                Q{qaCount}
+              </span>
+            )}
             {isAsync && (
               <span
                 title="Async State (meta.isAsync: true)"
@@ -178,6 +215,7 @@ export const StateNode = memo(function StateNode({
           title={hasPrompt ? promptDraft : t.nodeAiPromptLabel}
           className="nodrag nopan min-w-0 flex-1 bg-transparent text-[10.5px] text-slate-700 placeholder-slate-400 outline-none dark:text-violet-200 dark:placeholder-slate-500"
         />
+      </div>
       </div>
 
       <Handle

@@ -5,6 +5,8 @@ import {
   getSmoothStepPath,
   type EdgeProps,
 } from '@xyflow/react';
+import { Pencil } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 import {
   buildRoundedOrthogonalPath,
   NODE_HEIGHT,
@@ -61,6 +63,7 @@ export const TransitionEdge = memo(function TransitionEdge({
   selected,
   data,
 }: EdgeProps<StudioEdge>) {
+  const { t } = useI18n();
   const stroke = data?.stroke ?? '#38bdf8';
   const items = data?.items ?? [];
   const isSelfLoop = Boolean(data?.isSelfLoop);
@@ -72,6 +75,8 @@ export const TransitionEdge = memo(function TransitionEdge({
   const labelDensity = data?.labelDensity ?? 'full';
   const isHighlighted = Boolean(data?.isHighlighted);
   const isDimmed = Boolean(data?.isDimmed);
+  const isSimulateMode = Boolean(data?.isSimulateMode);
+  const onRequestEditEdge = data?.onRequestEditEdge;
 
   let edgePath = '';
   let labelX = (sourceX + targetX) / 2;
@@ -155,7 +160,7 @@ export const TransitionEdge = memo(function TransitionEdge({
               transition: 'opacity 150ms ease',
             }}
             title={items.map((i) => i.label).join('\n')}
-            className={`nodrag nopan max-w-[216px] cursor-pointer rounded-md border px-2 py-0.5 shadow-sm backdrop-blur-sm transition-colors ${
+            className={`group nodrag nopan flex max-w-[236px] cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 shadow-sm backdrop-blur-sm transition-colors ${
               selected || isHighlighted
                 ? 'z-40 border-cyan-500 bg-cyan-50/98 text-cyan-900 dark:bg-cyan-950/98 dark:text-cyan-100'
                 : isSimActiveSource
@@ -163,7 +168,7 @@ export const TransitionEdge = memo(function TransitionEdge({
                   : 'z-10 border-slate-200/95 bg-white/95 text-slate-700 hover:border-cyan-400 dark:border-slate-700/90 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-cyan-500/70'
             }`}
           >
-            <div className="flex flex-col gap-0.5">
+            <div className="flex min-w-0 flex-col gap-0.5">
               {items.map((item, idx) => {
                 const dotColor =
                   item.tone === 'error'
@@ -199,6 +204,23 @@ export const TransitionEdge = memo(function TransitionEdge({
                 );
               })}
             </div>
+
+            {!isSimulateMode && onRequestEditEdge && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRequestEditEdge(id);
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                title={t.edgeEditBtnTooltip}
+                className={`nodrag nopan flex h-5 w-5 shrink-0 items-center justify-center rounded border border-transparent text-slate-500 transition hover:border-cyan-500/40 hover:bg-cyan-500/15 hover:text-cyan-700 dark:text-slate-300 dark:hover:bg-cyan-500/20 dark:hover:text-cyan-300 ${
+                  selected || isHighlighted ? 'opacity-100' : 'hidden group-hover:flex'
+                }`}
+              >
+                <Pencil className="h-2.5 w-2.5" />
+              </button>
+            )}
           </div>
         </EdgeLabelRenderer>
       )}

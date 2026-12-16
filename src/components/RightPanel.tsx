@@ -304,24 +304,33 @@ export function RightPanel({
       {/* Tab 2: Real XState v5 Sandbox Simulator */}
       {activeTab === 'simulate' && (
         <div className="flex flex-1 flex-col overflow-y-auto p-3.5">
-          <div className="flex items-center justify-between rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3">
-            <div>
+          <div className="mb-3 rounded-lg border border-slate-200/80 bg-slate-50/90 px-2.5 py-2 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
+            {t.simRightPanelBoundaryHint}
+          </div>
+
+          <div className="flex items-start justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3">
+            <div className="min-w-0 flex-1">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                 {t.simLiveStateHeading}
               </div>
-              <div className="mt-0.5 flex items-center gap-2 font-mono text-base font-bold text-slate-900 dark:text-white">
-                {simState}
+              <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-base font-bold text-slate-900 dark:text-white">
+                <span className="break-all">{simState}</span>
                 {simDone && (
                   <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                     FINAL
                   </span>
                 )}
               </div>
+              {machine.states[simState]?.description && (
+                <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  {machine.states[simState]?.description}
+                </p>
+              )}
             </div>
             <button
               type="button"
               onClick={onSimReset}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               {t.simReset}

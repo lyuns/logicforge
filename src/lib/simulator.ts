@@ -85,7 +85,7 @@ export class XStateSandbox {
     this.guardValues[name] = value;
   }
 
-  private buildXStateDefinition(): Record<string, unknown> {
+  private buildXStateDefinition(initialOverride?: string): Record<string, unknown> {
     const states: Record<string, unknown> = {};
     const validStateSet = new Set(Object.keys(this.machineConfig.states ?? {}));
 
@@ -148,19 +148,24 @@ export class XStateSandbox {
 
     return {
       id: this.machineConfig.id || 'sandbox_machine',
-      initial: this.machineConfig.initial,
+      initial: initialOverride ?? this.machineConfig.initial,
       states,
     };
   }
 
-  public start(): void {
+  public start(initialOverride?: string): void {
     this.stop();
     this.error = null;
     this.logs = [];
     this.lastFiredActions = [];
 
-    if (!this.machineConfig.states?.[this.machineConfig.initial]) {
-      this.error = `初始状态 "${this.machineConfig.initial}" 不存在，无法启动 XState v5 仿真。`;
+    const startState =
+      initialOverride && this.machineConfig.states?.[initialOverride]
+        ? initialOverride
+        : this.machineConfig.initial;
+
+    if (!this.machineConfig.states?.[startState]) {
+      this.error = `初始状态 "${startState}" 不存在，无法启动 XState v5 仿真。`;
       return;
     }
 
@@ -180,7 +185,7 @@ export class XStateSandbox {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const machine = setup({ guards: guards as any, actions: actions as any }).createMachine(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        this.buildXStateDefinition() as any,
+        this.buildXStateDefinition(startState) as any,
       );
 
       this.actor = createActor(machine);
@@ -193,6 +198,10 @@ export class XStateSandbox {
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
     }
+  }
+
+  public startFrom(stateId: string): void {
+    this.start(stateId);
   }
 
   public send(event: string, displayLabel?: string): void {
