@@ -11,8 +11,8 @@ import { normalizeActions, normalizeTransitionList } from '../types';
 
 const elk = new ELK();
 
-export const NODE_WIDTH = 228;
-export const NODE_HEIGHT = 104;
+export const NODE_WIDTH = 204;
+export const NODE_HEIGHT = 76;
 
 export type LayoutDirection = 'DOWN' | 'RIGHT';
 export type LabelDensity = 'full' | 'compact' | 'focus';
@@ -110,13 +110,13 @@ function estimateBadgeDimensions(
 ): { width: number; height: number } {
   let maxChars = 0;
   for (const item of items) {
-    const guardExtra = density === 'full' && item.guard ? item.guard.length + 3 : 0;
+    const guardExtra = density === 'full' && item.guard ? item.guard.length + 3 : item.guard ? 2 : 0;
     const len = item.event.length + guardExtra;
     if (len > maxChars) maxChars = len;
   }
-  const clampedChars = Math.min(maxChars, density === 'compact' ? 22 : 32);
-  const width = Math.max(88, Math.min(228, clampedChars * 6.8 + 28));
-  const height = Math.max(24, items.length * 19 + 12);
+  const clampedChars = Math.min(maxChars, density === 'compact' ? 20 : 28);
+  const width = Math.max(78, Math.min(200, clampedChars * 6.5 + 22));
+  const height = Math.max(22, items.length * 18 + 8);
   return { width: Math.round(width), height: Math.round(height) };
 }
 
@@ -318,13 +318,15 @@ export async function buildLayoutedGraph(
           'elk.algorithm': 'layered',
           'elk.direction': options.layoutDirection,
           'elk.edgeRouting': 'ORTHOGONAL',
-          'elk.spacing.nodeNode': isDown ? '96' : '86',
-          'elk.layered.spacing.nodeNodeBetweenLayers': isDown ? '124' : '228',
-          'elk.spacing.edgeNode': '48',
-          'elk.spacing.edgeEdge': '34',
-          'elk.layered.spacing.edgeNodeBetweenLayers': '46',
-          'elk.layered.spacing.edgeEdgeBetweenLayers': '30',
+          'elk.aspectRatio': '1.45',
+          'elk.spacing.nodeNode': isDown ? '44' : '42',
+          'elk.layered.spacing.nodeNodeBetweenLayers': isDown ? '66' : '118',
+          'elk.spacing.edgeNode': '24',
+          'elk.spacing.edgeEdge': '16',
+          'elk.layered.spacing.edgeNodeBetweenLayers': '22',
+          'elk.layered.spacing.edgeEdgeBetweenLayers': '14',
           'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+          'elk.layered.compaction.postCompaction.strategy': 'LEFT_RIGHT_CONSTRAINT_LOCKING',
           'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
           'elk.edgeLabels.placement': 'CENTER',
           'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
@@ -402,8 +404,8 @@ export async function buildLayoutedGraph(
         });
       }
 
-      // Run deterministic post-ELK de-overlap pass for guaranteed zero label/node collisions
-      const resolvedLabels = deoverlapLabelPositions(nodeBoxes, rawLabelBoxes, 12);
+      // Run deterministic post-ELK de-overlap pass with compact 6px safety margin
+      const resolvedLabels = deoverlapLabelPositions(nodeBoxes, rawLabelBoxes, 6);
       for (const [edgeId, pos] of resolvedLabels.entries()) {
         const route = elkEdgeRoutes.get(edgeId);
         if (route) {

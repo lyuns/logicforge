@@ -82,7 +82,7 @@ function CanvasInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<StudioNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>([]);
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('DOWN');
-  const [labelDensity, setLabelDensity] = useState<LabelDensity>('full');
+  const [labelDensity, setLabelDensity] = useState<LabelDensity>('compact');
   const [hoveredStateId, setHoveredStateId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
@@ -97,6 +97,8 @@ function CanvasInner({
   const [showMinimap, setShowMinimap] = useState(false);
   const { fitBounds, setCenter } = useReactFlow();
   const layoutSeqRef = useRef(0);
+  const needsFitRef = useRef(true);
+  const prevMachineKeyRef = useRef<string>('');
 
   const fitFullGraph = useCallback(
     (graphNodes: StudioNode[], graphEdges: StudioEdge[], duration = 280) => {
@@ -121,33 +123,34 @@ function CanvasInner({
           maxY = Math.max(maxY, pt.y + 20);
         }
         if (e.data?.elkLabelPos) {
-          minX = Math.min(minX, e.data.elkLabelPos.x - 115);
-          maxX = Math.max(maxX, e.data.elkLabelPos.x + 115);
-          minY = Math.min(minY, e.data.elkLabelPos.y - 24);
-          maxY = Math.max(maxY, e.data.elkLabelPos.y + 24);
+          const halfW = labelDensity === 'compact' ? 76 : 104;
+          minX = Math.min(minX, e.data.elkLabelPos.x - halfW);
+          maxX = Math.max(maxX, e.data.elkLabelPos.x + halfW);
+          minY = Math.min(minY, e.data.elkLabelPos.y - 18);
+          maxY = Math.max(maxY, e.data.elkLabelPos.y + 18);
         }
         if (e.data?.isSelfLoop) {
           const src = graphNodes.find((n) => n.id === e.source);
           if (src) {
-            maxX = Math.max(maxX, src.position.x + NODE_WIDTH + 150);
+            maxX = Math.max(maxX, src.position.x + NODE_WIDTH + 120);
           }
         }
       }
 
-      const padX = 44;
-      const padTop = 76; // Leave clear breathing room under floating toolbar
-      const padBottom = 40;
+      const padX = 20;
+      const padTop = 18;
+      const padBottom = 20;
       void fitBounds(
         {
           x: minX - padX,
           y: minY - padTop,
-          width: Math.max(300, maxX - minX + padX * 2),
-          height: Math.max(240, maxY - minY + padTop + padBottom),
+          width: Math.max(260, maxX - minX + padX * 2),
+          height: Math.max(200, maxY - minY + padTop + padBottom),
         },
-        { padding: 0.04, duration },
+        { padding: 0.02, duration },
       );
     },
-    [fitBounds],
+    [fitBounds, labelDensity],
   );
 
   // Auto-open health drawer when errors or warnings appear; keep canvas spacious when 100% healthy
@@ -187,25 +190,25 @@ function CanvasInner({
         onChangeMachine(next);
       }
 
-      if (shouldFit) {
+      if (shouldFit || needsFitRef.current) {
+        needsFitRef.current = false;
         requestAnimationFrame(() => {
-          fitFullGraph(result.nodes, result.edges, 280);
+          fitFullGraph(result.nodes, result.edges, 260);
         });
       }
     },
     [machine, health, simActiveState, simVisitedStates, labelDensity, setNodes, setEdges, onChangeMachine, fitFullGraph],
   );
 
-  const prevMachineKeyRef = useRef<string>('');
   useEffect(() => {
     const key = `${machine.id}::${layoutDirection}`;
-    const switched = prevMachineKeyRef.current !== key;
-    prevMachineKeyRef.current = key;
-    if (switched) {
+    if (prevMachineKeyRef.current !== key) {
+      prevMachineKeyRef.current = key;
+      needsFitRef.current = true;
       setSelectedStateId(null);
       setSelectedEdge(null);
     }
-    void runLayout(layoutDirection, false, switched);
+    void runLayout(layoutDirection, false, false);
   }, [runLayout, layoutDirection, machine.id]);
 
   const toggleDirection = () => {
@@ -521,9 +524,9 @@ function CanvasInner({
 
   return (
     <div className="relative flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
-      {/* Canvas floating toolbar */}
-      <div className="pointer-events-none absolute left-3 right-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white/92 p-1 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+      {/* Docked canvas toolbar (never overlaps top nodes) */}
+      <div className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 py-1.5 backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/95">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={() => setShowAddState((v) => !v)}
@@ -603,7 +606,7 @@ function CanvasInner({
           <button
             type="button"
             onClick={() => setHealthDrawerOpen((v) => !v)}
-            className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium shadow-sm backdrop-blur transition ${
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
               health.status === 'critical'
                 ? 'border-rose-500/40 bg-rose-50/95 text-rose-700 dark:bg-rose-950/90 dark:text-rose-300'
                 : health.status === 'warning'
@@ -888,8 +891,6 @@ function CanvasInner({
             setSelectedStateId(null);
             setSelectedEdge(null);
           }}
-          fitView
-          fitViewOptions={{ padding: 0.14 }}
           minZoom={0.28}
           maxZoom={1.75}
           proOptions={{ hideAttribution: true }}

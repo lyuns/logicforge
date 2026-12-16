@@ -78,23 +78,23 @@ export const TransitionEdge = memo(function TransitionEdge({
   let labelY = (sourceY + targetY) / 2;
 
   if (isSelfLoop) {
-    // Draw a crisp side-loop outside the right edge of the node so it never touches node content
+    // Draw a compact side-loop right outside the node edge
     if (layoutDirection === 'DOWN') {
       const rightEdgeX = sourceX + NODE_WIDTH / 2;
-      const topY = sourceY - NODE_HEIGHT + 24;
-      const botY = sourceY - 24;
-      const loopOutX = rightEdgeX + 64;
+      const topY = sourceY - NODE_HEIGHT + 16;
+      const botY = sourceY - 16;
+      const loopOutX = rightEdgeX + 44;
       edgePath = `M ${rightEdgeX} ${botY} C ${loopOutX} ${botY}, ${loopOutX} ${topY}, ${rightEdgeX} ${topY}`;
-      labelX = loopOutX + 54;
+      labelX = loopOutX + 46;
       labelY = (topY + botY) / 2;
     } else {
       const topEdgeY = sourceY - NODE_HEIGHT / 2;
-      const leftX = sourceX - NODE_WIDTH + 34;
-      const rightX = sourceX - 34;
-      const loopTopY = topEdgeY - 58;
-      edgePath = `M ${rightX} ${topEdgeY} C ${rightX + 20} ${loopTopY}, ${leftX - 20} ${loopTopY}, ${leftX} ${topEdgeY}`;
+      const leftX = sourceX - NODE_WIDTH + 28;
+      const rightX = sourceX - 28;
+      const loopTopY = topEdgeY - 46;
+      edgePath = `M ${rightX} ${topEdgeY} C ${rightX + 16} ${loopTopY}, ${leftX - 16} ${loopTopY}, ${leftX} ${topEdgeY}`;
       labelX = (leftX + rightX) / 2;
-      labelY = loopTopY - 12;
+      labelY = loopTopY - 10;
     }
   } else if (elkPoints && elkPoints.length >= 2) {
     edgePath = buildRoundedOrthogonalPath(elkPoints, 12);
@@ -155,7 +155,7 @@ export const TransitionEdge = memo(function TransitionEdge({
               transition: 'opacity 150ms ease',
             }}
             title={items.map((i) => i.label).join('\n')}
-            className={`nodrag nopan max-w-[232px] cursor-pointer rounded-lg border px-2 py-1 shadow-sm backdrop-blur-sm transition-colors ${
+            className={`nodrag nopan max-w-[216px] cursor-pointer rounded-md border px-2 py-0.5 shadow-sm backdrop-blur-sm transition-colors ${
               selected || isHighlighted
                 ? 'z-40 border-cyan-500 bg-cyan-50/98 text-cyan-900 dark:bg-cyan-950/98 dark:text-cyan-100'
                 : isSimActiveSource
@@ -176,21 +176,21 @@ export const TransitionEdge = memo(function TransitionEdge({
                 return (
                   <div
                     key={`${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
-                    className="flex items-center gap-1.5 font-mono text-[10px] leading-tight"
+                    className="flex items-center gap-1.5 font-mono text-[11px] leading-snug"
                   >
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
                     <span className="truncate font-semibold">
                       {item.kind === 'after' ? `⏱ ${item.event}ms` : item.event}
                     </span>
                     {showGuardText && (
-                      <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-medium text-amber-700 dark:text-amber-300">
+                      <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9.5px] font-medium text-amber-700 dark:text-amber-300">
                         {item.guard}
                       </span>
                     )}
                     {!showGuardText && item.guard && (
                       <span
                         title={`guard: ${item.guard}`}
-                        className="shrink-0 rounded bg-amber-500/15 px-1 text-[9px] font-semibold text-amber-600 dark:text-amber-400"
+                        className="shrink-0 rounded bg-amber-500/15 px-1 text-[9.5px] font-semibold text-amber-600 dark:text-amber-400"
                       >
                         G
                       </span>

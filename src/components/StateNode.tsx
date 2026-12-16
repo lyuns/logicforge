@@ -46,7 +46,8 @@ export const StateNode = memo(function StateNode({
 
   return (
     <div
-      className={`relative h-[104px] w-[228px] overflow-hidden rounded-xl border px-3.5 py-2.5 shadow-sm transition-all duration-150 ${borderClass} ${bgClass} ${
+      title={config.description || stateId}
+      className={`relative flex h-[76px] w-[204px] flex-col justify-center overflow-hidden rounded-xl border px-3 py-2 shadow-sm transition-all duration-150 ${borderClass} ${bgClass} ${
         isDimmed ? 'opacity-30' : 'opacity-100'
       }`}
     >
@@ -56,18 +57,18 @@ export const StateNode = memo(function StateNode({
         className="!h-2.5 !w-2.5 !border-2 !border-white dark:!border-slate-950 !bg-cyan-500"
       />
 
-      {/* Top row: state name + semantic badges */}
+      {/* Top row: crisp bold state name + compact semantic badge */}
       <div className="flex items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           {isInitial && (
             <span
               title="初始状态 (Initial)"
-              className="inline-flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400"
+              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400"
             >
               <Play className="h-2.5 w-2.5 fill-current" />
             </span>
           )}
-          <span className="truncate font-mono text-[12.5px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <span className="truncate font-mono text-[13.5px] font-bold tracking-tight text-slate-900 dark:text-slate-100">
             {stateId}
           </span>
         </div>
@@ -76,7 +77,7 @@ export const StateNode = memo(function StateNode({
           {isAsync && (
             <span
               title="异步状态 (meta.isAsync: true)"
-              className="inline-flex items-center gap-0.5 rounded-md bg-violet-500/12 px-1.5 py-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-300"
+              className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300"
             >
               <Zap className="h-2.5 w-2.5" />
               async
@@ -85,7 +86,7 @@ export const StateNode = memo(function StateNode({
           {isFinal && (
             <span
               title="终态 (type: final)"
-              className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300"
+              className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
             >
               <CheckCircle2 className="h-2.5 w-2.5" />
               final
@@ -94,15 +95,10 @@ export const StateNode = memo(function StateNode({
         </div>
       </div>
 
-      {/* Description */}
-      <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-        {config.description || (isFinal ? '流程终态节点' : '点击编辑节点描述与流转')}
-      </p>
-
-      {/* Bottom status / health indicator */}
-      {issues.length > 0 && (
+      {/* Bottom row: health warning OR active sim badge OR crisp 1-line description */}
+      {issues.length > 0 ? (
         <div
-          className={`mt-1.5 flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium ${
+          className={`mt-1.5 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
             hasError
               ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
               : 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
@@ -120,13 +116,15 @@ export const StateNode = memo(function StateNode({
             </span>
           )}
         </div>
-      )}
-
-      {isSimActive && issues.length === 0 && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      ) : isSimActive ? (
+        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
           当前仿真激活状态
         </div>
+      ) : (
+        <p className="mt-1 truncate text-[11.5px] text-slate-500 dark:text-slate-400">
+          {config.description || (isFinal ? '流程终态节点' : '点击编辑节点描述与流转')}
+        </p>
       )}
 
       <Handle
