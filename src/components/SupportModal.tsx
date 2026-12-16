@@ -1,4 +1,4 @@
-import { Coffee, ExternalLink, Heart, QrCode, X } from 'lucide-react';
+import { Coffee, Heart, X } from 'lucide-react';
 import { useI18n } from '../lib/i18n';
 
 interface SupportModalProps {
@@ -10,13 +10,15 @@ export function SupportModal({ open, onClose }: SupportModalProps) {
   const { t } = useI18n();
   if (!open) return null;
 
+  const qrSrc = './alipay-qr.png';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between">
@@ -46,25 +48,22 @@ export function SupportModal({ open, onClose }: SupportModalProps) {
           {t.supportBody}
         </p>
 
-        {/* Ko-fi Link */}
-        <a
-          href="https://ko-fi.com/yourhandle"
-          target="_blank"
-          rel="noreferrer"
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white transition hover:bg-slate-700 dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
-        >
-          <Heart className="h-3.5 w-3.5 fill-current" />
-          {t.supportKofiBtn}
-          <ExternalLink className="h-3.5 w-3.5 opacity-75" />
-        </a>
-
-        {/* Local static QR code showcase slot */}
-        <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center dark:border-slate-700 dark:bg-slate-950/60">
-          <div className="mx-auto flex h-36 w-36 flex-col items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 dark:border-slate-800 dark:bg-slate-900">
-            <QrCode className="h-12 w-12 opacity-60" />
-            <span className="mt-2 font-mono text-[10px]">public/sponsor-qr.png</span>
+        {/* Alipay Sponsorship QR Card */}
+        <div className="mt-4 rounded-2xl border border-sky-500/25 bg-gradient-to-b from-sky-500/[0.06] to-slate-50 p-5 text-center dark:border-sky-500/30 dark:from-sky-500/10 dark:to-slate-950/70">
+          <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#1677FF] px-3 py-1 text-[11px] font-semibold text-white shadow-xs">
+            <Heart className="h-3 w-3 fill-current" />
+            <span>{t.supportAlipayBadge}</span>
           </div>
-          <p className="mt-2.5 text-[11px] text-slate-500 dark:text-slate-400">
+
+          <div className="mx-auto w-52 overflow-hidden rounded-xl border border-slate-200/90 bg-white p-2 shadow-md dark:border-slate-700">
+            <img
+              src={qrSrc}
+              alt={t.supportAlipayBadge}
+              className="h-full w-full rounded-lg object-contain"
+            />
+          </div>
+
+          <p className="mt-3 text-[11.5px] leading-relaxed text-slate-600 dark:text-slate-300">
             {t.supportQrHint}
           </p>
         </div>

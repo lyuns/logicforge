@@ -294,8 +294,30 @@ export interface Translations {
   supportTitle: string;
   supportSubtitle: string;
   supportBody: string;
+  supportAlipayBadge: string;
   supportKofiBtn: string;
   supportQrHint: string;
+
+  // AI MCP Onboarding & Prompt Guide Modal
+  guideBtnLabel: string;
+  guideBtnTooltip: string;
+  guideModalTitle: string;
+  guideModalSubtitle: string;
+  guideSupportedToolsLabel: string;
+  guideQuickConnectTitle: string;
+  guideQuickConnectDesc: string;
+  guideCopyPrimaryBtn: string;
+  guideCopiedBtn: string;
+  guideQuickConnectPrompt: (dataDir: string) => string;
+  guideScenariosHeading: string;
+  guideScenarioPrompts: (dataDir: string) => Array<{
+    id: string;
+    title: string;
+    tools: string;
+    prompt: string;
+  }>;
+  guideOpenManualConfigBtn: string;
+  guideStartUsingBtn: string;
 
   aboutLicenseHeading: string;
   aboutLicenseBodyPrefix: string;
@@ -553,7 +575,7 @@ const ZH_CN: Translations = {
 
   mcpModalTitle: 'LogicForge MCP 多 AI 工具挂载指南',
   mcpModalSubtitle: '支持 Codex CLI、Claude Code、Claude Desktop、Cursor、VS Code / Windsurf 等所有标准 MCP 客户端，共享目录',
-  mcpToolsSummaryLabel: '暴露的 5 个标准 MCP Tools：',
+  mcpToolsSummaryLabel: '暴露的 7 个标准 MCP Tools：',
   mcpPathTip: '提示：从 GitHub Releases 下载 logicforge CLI 并放到 PATH（如 /usr/local/bin/logicforge），或直接填写其绝对路径。',
   mcpCodexCliTitle: '方式一：Codex CLI 一键添加',
   mcpCodexCliSub: '推荐',
@@ -571,8 +593,53 @@ const ZH_CN: Translations = {
   supportTitle: '支持开源维护',
   supportSubtitle: '100% 免费开源 · 零付费墙 · 感谢你的认可',
   supportBody: 'LogicForge 的桌面端、Rust 体检引擎与 MCP Server 全部基于 Apache-2.0 协议永久开源免费。如果这款工具帮你省下了架构梳理和排查边界 Bug 的时间，欢迎请作者喝杯咖啡。',
-  supportKofiBtn: '在 Ko-fi 上赞助一杯咖啡',
-  supportQrHint: '微信 / 支付宝赞赏码静态展示位（可将图片放置于 public/sponsor-qr.png 替换）',
+  supportAlipayBadge: '支付宝赞赏',
+  supportKofiBtn: '支付宝扫码赞赏',
+  supportQrHint: '打开支付宝扫一扫即可赞赏支持，感谢每一位开源同行者！',
+
+  guideBtnLabel: 'AI 接入帮助',
+  guideBtnTooltip: '复制提示词给 Codex / Claude / Cursor 一键接入 LogicForge MCP 并创建状态机',
+  guideModalTitle: 'AI 工具 MCP 接入与协作提示词指南',
+  guideModalSubtitle: '不知从何开始？把下方提示词直接复制发给你的 AI 工具，自动完成 MCP 接入并生成第一个状态机',
+  guideSupportedToolsLabel: '通用适配：',
+  guideQuickConnectTitle: '第一步：复制以下提示词发给你的 AI 工具（一键接入 + 验证）',
+  guideQuickConnectDesc: '适用于 Codex CLI、Claude Code、Claude Desktop、Cursor、VS Code 与 Windsurf，AI 会自动帮你挂载 logicforge MCP 并确认连通',
+  guideCopyPrimaryBtn: '复制一键接入提示词',
+  guideCopiedBtn: '已复制，去粘贴给 AI',
+  guideQuickConnectPrompt: (dataDir) =>
+    `请帮我接入本地 LogicForge MCP Server，并验证连通性：
+1. LogicForge 是一个本地状态机工作台，它的 MCP 启动命令是 \`logicforge mcp\`（默认共享数据目录：${dataDir}，也可通过环境变量 LOGICFORGE_DATA_DIR 指定）。
+2. 请根据你当前所处的客户端环境（Codex CLI / Claude Code / Claude Desktop / Cursor / VS Code / Windsurf），帮我检查 \`logicforge\` 是否已在 PATH 中，并帮我完成 MCP 服务名为 \`logicforge\` 的配置挂载（例如 \`codex mcp add logicforge -- logicforge mcp\` 或 \`claude mcp add logicforge -- logicforge mcp\` 或写入对应 mcp.json）。
+3. 挂载完成后，请调用 \`list_ideas\` 确认连通；然后根据我接下来发给你的业务需求，调用 \`create_idea\` 创建结构清晰、包含异步异常与超时兜底的 XState v5 状态机，并调用 \`analyze_machine_health\` 确保体检 100 分。`,
+  guideScenariosHeading: '常用日常协作提示词（直接复制发给已挂载 MCP 的 AI）',
+  guideScenarioPrompts: (dataDir) => [
+    {
+      id: 'create',
+      title: '1. 把口语化的产品想法变成严谨状态机',
+      tools: 'create_idea · analyze_machine_health',
+      prompt: `请通过 logicforge MCP（数据目录 ${dataDir}）帮我创建一个新状态机（create_idea）：【在这里贴入你的业务流程或需求描述】。要求每个状态写清完整业务含义 description，异步节点标明 meta.isAsync=true 并补齐 ERROR / TIMEOUT 兜底与有限重试 guard，最后用 analyze_machine_health 校验无隐患。`,
+    },
+    {
+      id: 'optimize',
+      title: '2. 体检并重构现有状态机的边界漏洞',
+      tools: 'list_ideas · get_idea · update_idea_machine',
+      prompt: `请先调用 logicforge MCP 的 list_ideas 找到我正在编辑的状态机，再用 get_idea 与 analyze_machine_health 审查它的死胡同、不可达孤岛、无限循环与异常遗漏，给出优化方案后直接调用 update_idea_machine 写回（画布会自动热更新）。`,
+    },
+    {
+      id: 'qa',
+      title: '3. 批量回答我在画布节点上留下的问题',
+      tools: 'list_pending_questions · answer_node_question',
+      prompt: `请调用 logicforge MCP 的 list_pending_questions 查看我在状态机节点上留下的待回答问题，结合 get_idea 的完整状态机上下文逐一给出可落地的工程建议，并调用 answer_node_question 将答复直接写回对应节点。`,
+    },
+    {
+      id: 'codegen',
+      title: '4. 基于审定通过的状态机生成生产代码',
+      tools: 'get_idea',
+      prompt: `请调用 logicforge MCP 的 get_idea 读取我刚刚在 LogicForge 里确认并仿真通过的状态机，严格按照里面的状态名、事件、Guard 守卫与节点 AI 备注（meta.aiPrompt），为我生成可直接集成到项目的 TypeScript / Rust / Go 实现代码与单元测试。`,
+    },
+  ],
+  guideOpenManualConfigBtn: '查看各工具手动 MCP 配置文件',
+  guideStartUsingBtn: '知道了，开始使用',
 
   aboutLicenseHeading: '开源协议：Apache-2.0 License',
   aboutLicenseBodyPrefix: '本项目采用 Apache-2.0 协议完全开源；核心状态机沙盒仿真引擎基于 ',
@@ -829,7 +896,7 @@ const YUE: Translations = {
 
   mcpModalTitle: 'LogicForge MCP 多 AI 工具掛載指南',
   mcpModalSubtitle: '支援 Codex CLI、Claude Code、Claude Desktop、Cursor、VS Code / Windsurf 等所有標準 MCP 客戶端，共享目錄',
-  mcpToolsSummaryLabel: '提供嘅 5 個標準 MCP Tools：',
+  mcpToolsSummaryLabel: '提供嘅 7 個標準 MCP Tools：',
   mcpPathTip: '貼士：喺 GitHub Releases 下載 logicforge CLI 放落 PATH（例如 /usr/local/bin/logicforge），或者直接填佢嘅絕對路徑。',
   mcpCodexCliTitle: '方法一：Codex CLI 一鍵加入',
   mcpCodexCliSub: '推薦',
@@ -847,8 +914,53 @@ const YUE: Translations = {
   supportTitle: '支持開源維護',
   supportSubtitle: '100% 免費開源 · 零付費牆 · 多謝你嘅支持',
   supportBody: 'LogicForge 嘅桌面版、Rust 體檢引擎同 MCP Server 全部用 Apache-2.0 協議永久免費開源。如果呢套工具幫你慳返唔少理順架構同搵邊界 Bug 嘅時間，歡迎請作者飲杯咖啡。',
-  supportKofiBtn: '喺 Ko-fi 請作者飲杯咖啡',
-  supportQrHint: 'WeChat / Alipay 贊賞碼靜態展示位（放張圖去 public/sponsor-qr.png 就可以替換）',
+  supportAlipayBadge: '支付寶贊賞',
+  supportKofiBtn: '支付寶掃碼贊賞',
+  supportQrHint: '打開支付寶掃一掃就可以贊賞支持，多謝每一位開源同行者！',
+
+  guideBtnLabel: 'AI 接入幫助',
+  guideBtnTooltip: '複製提示詞畀 Codex / Claude / Cursor 一鍵接入 LogicForge MCP 並建立狀態機',
+  guideModalTitle: 'AI 工具 MCP 接入同協作提示詞指南',
+  guideModalSubtitle: '唔知點開始？將下面段提示詞直接複製貼畀你嘅 AI 工具，自動搞掂 MCP 接入仲可以即刻起第一個狀態機',
+  guideSupportedToolsLabel: '全面支援：',
+  guideQuickConnectTitle: '第一步：複製下面段提示詞貼畀你嘅 AI 工具（一鍵接入 + 驗證）',
+  guideQuickConnectDesc: '適用 Codex CLI、Claude Code、Claude Desktop、Cursor、VS Code 同 Windsurf，AI 會自動幫你掛載 logicforge MCP 並測試連通',
+  guideCopyPrimaryBtn: '複製一鍵接入提示詞',
+  guideCopiedBtn: '複製咗，去貼畀 AI',
+  guideQuickConnectPrompt: (dataDir) =>
+    `請幫我接入本機 LogicForge MCP Server，並驗證連通：
+1. LogicForge 係本機狀態機工作枱，MCP 啟動指令係 \`logicforge mcp\`（預設共享數據目錄：${dataDir}，亦可以用環境變數 LOGICFORGE_DATA_DIR 指定）。
+2. 請根據你而家所屬嘅客戶端環境（Codex CLI / Claude Code / Claude Desktop / Cursor / VS Code / Windsurf），幫我檢查 \`logicforge\` 係咪已經喺 PATH 入面，並完成 MCP 服務名 \`logicforge\` 嘅設定掛載（例如 \`codex mcp add logicforge -- logicforge mcp\` 或者 \`claude mcp add logicforge -- logicforge mcp\` 或者寫入對應 mcp.json）。
+3. 掛載完之後，請呼叫 \`list_ideas\` 確認連通；跟住按我之後發畀你嘅業務需求，呼叫 \`create_idea\` 建立包含非同步異常同超時兜底嘅 XState v5 狀態機，再用 \`analyze_machine_health\` 確保體檢 100 分。`,
+  guideScenariosHeading: '常用日常協作提示詞（直接複製貼畀已經掛載 MCP 嘅 AI）',
+  guideScenarioPrompts: (dataDir) => [
+    {
+      id: 'create',
+      title: '1. 將口語化諗法變成嚴謹狀態機',
+      tools: 'create_idea · analyze_machine_health',
+      prompt: `請用 logicforge MCP（數據目錄 ${dataDir}）幫我建立一個新狀態機（create_idea）：【喺呢度貼入你嘅業務流程或者需求描述】。要求每個狀態寫清楚完整業務含義 description，非同步節點標記 meta.isAsync=true 並補齊 ERROR / TIMEOUT 兜底同有限重試 guard，最後用 analyze_machine_health 檢查零隱患。`,
+    },
+    {
+      id: 'optimize',
+      title: '2. 體檢並重構現有狀態機嘅邊界漏洞',
+      tools: 'list_ideas · get_idea · update_idea_machine',
+      prompt: `請先用 logicforge MCP 嘅 list_ideas 搵出我編輯緊嘅狀態機，再用 get_idea 同 analyze_machine_health 檢查有冇死胡同、孤島、無限循環同異常漏網，畀完建議後直接用 update_idea_machine 寫返入去（畫布會即時熱更新）。`,
+    },
+    {
+      id: 'qa',
+      title: '3. 批次回答我喺畫布節點留低嘅問題',
+      tools: 'list_pending_questions · answer_node_question',
+      prompt: `請用 logicforge MCP 嘅 list_pending_questions 睇下我喺狀態機節點留低嘅待回覆問題，結合 get_idea 嘅完整上下文逐一畀出落地建議，並呼叫 answer_node_question 將答覆直接寫返落對應節點。`,
+    },
+    {
+      id: 'codegen',
+      title: '4. 按審定通過嘅狀態機生成生產代碼',
+      tools: 'get_idea',
+      prompt: `請用 logicforge MCP 嘅 get_idea 讀取我啱啱喺 LogicForge 確認同仿真過關嘅狀態機，嚴格跟足入面嘅狀態名、事件、Guard 守衛同節點 AI 備註（meta.aiPrompt），幫我寫可直接整合落專案嘅 TypeScript / Rust / Go 代碼同單元測試。`,
+    },
+  ],
+  guideOpenManualConfigBtn: '睇各工具手動 MCP 設定檔',
+  guideStartUsingBtn: '明白，開始用',
 
   aboutLicenseHeading: '開源協議：Apache-2.0 License',
   aboutLicenseBodyPrefix: '本專案用 Apache-2.0 協議完全開源；核心狀態機沙盒仿真引擎係基於 ',
@@ -1105,7 +1217,7 @@ const EN: Translations = {
 
   mcpModalTitle: 'LogicForge MCP Multi-Client Setup',
   mcpModalSubtitle: 'Works with Codex CLI, Claude Code, Claude Desktop, Cursor, VS Code & Windsurf sharing',
-  mcpToolsSummaryLabel: 'Exposed 5 Standard MCP Tools:',
+  mcpToolsSummaryLabel: 'Exposed 7 Standard MCP Tools:',
   mcpPathTip: 'Tip: Download the `logicforge` CLI binary from GitHub Releases and place it in your PATH (e.g. /usr/local/bin/logicforge), or use its absolute path.',
   mcpCodexCliTitle: 'Option 1: Codex CLI one-liner',
   mcpCodexCliSub: 'Recommended',
@@ -1123,8 +1235,53 @@ const EN: Translations = {
   supportTitle: 'Support Open Source',
   supportSubtitle: '100% Free & Open Source · Zero Paywalls',
   supportBody: 'LogicForge Desktop, the Rust topology engine, and the MCP Server are permanently free under Apache-2.0. If it saved you hours of state-machine debugging, consider buying the author a coffee.',
-  supportKofiBtn: 'Buy a Coffee on Ko-fi',
-  supportQrHint: 'Static WeChat / Alipay QR slot (place an image at public/sponsor-qr.png to display)',
+  supportAlipayBadge: 'Alipay Tip',
+  supportKofiBtn: 'Tip via Alipay QR',
+  supportQrHint: 'Scan with Alipay to buy the author a coffee — thank you for supporting open source!',
+
+  guideBtnLabel: 'AI Setup Guide',
+  guideBtnTooltip: 'Copy ready-to-use prompts for Codex / Claude / Cursor to connect LogicForge MCP & forge state machines',
+  guideModalTitle: 'AI Tool MCP Onboarding & Prompt Playbook',
+  guideModalSubtitle: 'Not sure where to start? Copy the prompt below into your AI tool to auto-configure MCP and create your first state machine.',
+  guideSupportedToolsLabel: 'Works with:',
+  guideQuickConnectTitle: 'Step 1: Paste this prompt into your AI tool (Auto-Connect + Verify)',
+  guideQuickConnectDesc: 'Works in Codex CLI, Claude Code, Claude Desktop, Cursor, VS Code & Windsurf — your AI will mount `logicforge mcp` and verify connectivity.',
+  guideCopyPrimaryBtn: 'Copy Auto-Connect Prompt',
+  guideCopiedBtn: 'Copied — Paste to AI',
+  guideQuickConnectPrompt: (dataDir) =>
+    `Please connect my local LogicForge MCP Server and verify it works:
+1. LogicForge is my local-first state machine studio. Its MCP server command is \`logicforge mcp\` (shared data directory: ${dataDir}, customizable via LOGICFORGE_DATA_DIR).
+2. Based on your current environment (Codex CLI / Claude Code / Claude Desktop / Cursor / VS Code / Windsurf), verify \`logicforge\` is available in PATH and configure an MCP server named \`logicforge\` (e.g., \`codex mcp add logicforge -- logicforge mcp\`, \`claude mcp add logicforge -- logicforge mcp\`, or the appropriate mcp.json).
+3. Once connected, call \`list_ideas\` to confirm connectivity. Then, for the workflow I describe next, call \`create_idea\` to generate a clean XState v5 state machine with async ERROR/TIMEOUT fallbacks and bounded retries, and run \`analyze_machine_health\` to ensure a 100/100 score.`,
+  guideScenariosHeading: 'Everyday Collaboration Prompts (Paste into your MCP-connected AI)',
+  guideScenarioPrompts: (dataDir) => [
+    {
+      id: 'create',
+      title: '1. Turn a rough product idea into a deterministic FSM',
+      tools: 'create_idea · analyze_machine_health',
+      prompt: `Use the logicforge MCP server (data dir: ${dataDir}) to call create_idea for this workflow: [paste your requirements here]. Write clear business descriptions for every state, mark async states with meta.isAsync=true plus ERROR/TIMEOUT fallbacks and bounded retry guards, and verify 100/100 via analyze_machine_health.`,
+    },
+    {
+      id: 'optimize',
+      title: '2. Audit & refactor edge cases in an existing state machine',
+      tools: 'list_ideas · get_idea · update_idea_machine',
+      prompt: `Call list_ideas via logicforge MCP to find my active state machine, inspect it with get_idea and analyze_machine_health for dead ends, unreachable islands, unguarded cycles, and missing async handlers, then write the improved machine back via update_idea_machine.`,
+    },
+    {
+      id: 'qa',
+      title: '3. Answer pending questions I left on canvas nodes',
+      tools: 'list_pending_questions · answer_node_question',
+      prompt: `Call list_pending_questions via logicforge MCP to inspect all unanswered questions I left on state nodes, read the full machine via get_idea, and call answer_node_question to write concrete engineering answers directly back into each node.`,
+    },
+    {
+      id: 'codegen',
+      title: '4. Generate production code from the approved state machine',
+      tools: 'get_idea',
+      prompt: `Call get_idea via logicforge MCP to load my approved, simulated state machine, and generate production-ready TypeScript / Rust / Go implementation code and unit tests strictly matching all state names, events, guards, and node meta.aiPrompt notes.`,
+    },
+  ],
+  guideOpenManualConfigBtn: 'View Manual MCP Config Files',
+  guideStartUsingBtn: 'Got it, let’s go',
 
   aboutLicenseHeading: 'License: Apache-2.0 License',
   aboutLicenseBodyPrefix: 'LogicForge is fully open-source under Apache-2.0. Its live simulation core is powered by ',

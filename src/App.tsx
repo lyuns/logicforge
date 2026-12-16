@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Bot,
   Check,
   Coffee,
@@ -44,9 +45,17 @@ import { LOCALE_OPTIONS, useI18n } from './lib/i18n';
 import { OverviewView } from './components/OverviewView';
 import { SupportModal } from './components/SupportModal';
 import { McpSetupModal } from './components/McpSetupModal';
+import { PromptGuideModal } from './components/PromptGuideModal';
 import { AboutModal } from './components/AboutModal';
 
 const THEME_STORAGE_KEY = 'logicforge:theme';
+const ONBOARDING_SEEN_KEY = 'logicforge:onboarding-seen';
+const BUILTIN_STARTER_IDS = new Set([
+  'idea-001',
+  'idea-agent-reflection',
+  'idea-payment-refund',
+  'idea-ws-reconnect',
+]);
 const EMPTY_VISITED_SET = new Set<string>();
 const MAX_HISTORY_STEPS = 60;
 
@@ -179,7 +188,9 @@ export function App() {
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [supportOpen, setSupportOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [promptGuideOpen, setPromptGuideOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const onboardingCheckedRef = useRef(false);
   const [mcpPulse, setMcpPulse] = useState(false);
   const [copiedAiSync, setCopiedAiSync] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -294,6 +305,19 @@ export function App() {
     async (selectId?: string) => {
       const list = await envAdapter.listIdeas();
       setIdeas(list);
+      if (!onboardingCheckedRef.current) {
+        onboardingCheckedRef.current = true;
+        let seen = false;
+        try {
+          seen = localStorage.getItem(ONBOARDING_SEEN_KEY) === '1';
+        } catch {
+          seen = false;
+        }
+        const hasOwnProject = list.some((item) => !BUILTIN_STARTER_IDS.has(item.id));
+        if (!seen && !hasOwnProject) {
+          setPromptGuideOpen(true);
+        }
+      }
       const targetId = selectId ?? activeIdRef.current ?? list[0]?.id ?? null;
       if (targetId && list.some((i) => i.id === targetId)) {
         await loadIdeaById(targetId, false);
@@ -921,8 +945,18 @@ export function App() {
           </div>
         )}
 
-        {/* Right: MCP Sync Indicator + Download Desktop App + Language Switcher + Theme + Support */}
+        {/* Right: AI Onboarding Guide + MCP Sync + Download Desktop App + Language Switcher + Theme + Support */}
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setPromptGuideOpen(true)}
+            title={t.guideBtnTooltip}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-700 transition hover:bg-cyan-500/20 dark:border-cyan-500/35 dark:bg-cyan-500/15 dark:text-cyan-300 dark:hover:bg-cyan-500/25"
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">{t.guideBtnLabel}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setMcpOpen(true)}
@@ -1130,13 +1164,23 @@ export function App() {
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-slate-400">
               <p className="text-sm">{t.emptyWorkspacePrompt}</p>
-              <button
-                type="button"
-                onClick={() => void handleCreateBlank(t.defaultFirstMachineTitle)}
-                className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
-              >
-                {t.emptyWorkspaceBtn}
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPromptGuideOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/12 px-4 py-2 text-xs font-semibold text-cyan-700 transition hover:bg-cyan-500/20 dark:text-cyan-300 dark:hover:bg-cyan-500/25"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  {t.guideBtnLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCreateBlank(t.defaultFirstMachineTitle)}
+                  className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500"
+                >
+                  {t.emptyWorkspaceBtn}
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1174,6 +1218,19 @@ export function App() {
 
       {/* Modals */}
       <SupportModal open={supportOpen} onClose={() => setSupportOpen(false)} />
+      <PromptGuideModal
+        open={promptGuideOpen}
+        onClose={() => {
+          setPromptGuideOpen(false);
+          try {
+            localStorage.setItem(ONBOARDING_SEEN_KEY, '1');
+          } catch {
+            // Ignore storage error
+          }
+        }}
+        onOpenMcpSetup={() => setMcpOpen(true)}
+        workspaceInfo={workspaceInfo}
+      />
       <McpSetupModal
         open={mcpOpen}
         onClose={() => setMcpOpen(false)}
