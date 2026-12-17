@@ -199,6 +199,11 @@ export interface Translations {
   simDoneMessage: (state: string) => string;
   simDoneHint: string;
   simNextEventsHint: string;
+  simNextActionsTitle: string;
+  simBranchesCount: (n: number) => string;
+  simGuardsShortLabel: string;
+  simGlobalEventsShortLabel: string;
+  aiQaCountBtn: (n: number) => string;
   simGuardBlocked: string;
   simActiveRegionsLabel: string;
   simRegionsActiveBadge: (count: number) => string;
@@ -498,6 +503,11 @@ const ZH_CN: Translations = {
   simDoneMessage: (state) => `已到达终态「${state}」，本轮闭环推演完成！`,
   simDoneHint: '可在下方或右侧切换 Guard 开关，点击“重来”体验异常/重试分支',
   simNextEventsHint: '下一步可触发事件（点击下方按钮，或直接点击画布上的绿色高亮连线）：',
+  simNextActionsTitle: '下一步流转决策',
+  simBranchesCount: (n) => `${n} 个分支`,
+  simGuardsShortLabel: '守卫',
+  simGlobalEventsShortLabel: '全局事件',
+  aiQaCountBtn: (n) => `${n} 条问答`,
   simGuardBlocked: '(Guard 拦截)',
   simActiveRegionsLabel: '并发激活区域：',
   simRegionsActiveBadge: (count) => `${count} 个区域并发激活`,
@@ -846,6 +856,11 @@ const YUE: Translations = {
   simDoneMessage: (state) => `已經去到終態「${state}」，呢轉閉環推演搞掂！`,
   simDoneHint: '可以喺下面或者右邊撥下 Guard 開關，撳「重來」試下異常/重試分支',
   simNextEventsHint: '下一步可以觸發嘅事件（撳下面掣，或者直接撳畫布條綠色高亮連線）：',
+  simNextActionsTitle: '下一步流轉決策',
+  simBranchesCount: (n) => `${n} 個分支`,
+  simGuardsShortLabel: '守衛',
+  simGlobalEventsShortLabel: '全局事件',
+  aiQaCountBtn: (n) => `${n} 條問答`,
   simGuardBlocked: '(Guard 截住咗)',
   simActiveRegionsLabel: '並發激活區域：',
   simRegionsActiveBadge: (count) => `${count} 個區域並發激活`,
@@ -1194,6 +1209,11 @@ const EN: Translations = {
   simDoneMessage: (state) => `Reached terminal state "${state}" — simulation complete!`,
   simDoneHint: 'Toggle Guards below or in the right panel and click Reset to test error & retry branches.',
   simNextEventsHint: 'Next triggerable events (click a button below, or click any green active edge on canvas):',
+  simNextActionsTitle: 'Next-Step Actions',
+  simBranchesCount: (n) => `${n} ${n === 1 ? 'action' : 'actions'}`,
+  simGuardsShortLabel: 'Guards',
+  simGlobalEventsShortLabel: 'Global',
+  aiQaCountBtn: (n) => `${n} Q&A`,
   simGuardBlocked: '(Guard blocked)',
   simActiveRegionsLabel: 'Active Regions:',
   simRegionsActiveBadge: (count) => `${count} regions active`,

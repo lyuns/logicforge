@@ -34,7 +34,6 @@ import {
   LayoutGrid,
   LocateFixed,
   Map as MapIcon,
-  Maximize2,
   MessageSquare,
   Pause,
   Pencil,
@@ -98,9 +97,9 @@ const REGION_DOT_COLORS = [
   'bg-indigo-500',
 ];
 
-const DOCK_HEIGHT_STORAGE_KEY = 'logicforge:dock-height-v2';
-const DOCK_FULL_HEIGHT = 248;
-const MIN_DOCK_HEIGHT = 112;
+const DOCK_HEIGHT_STORAGE_KEY = 'logicforge:dock-height-v3';
+const DOCK_FULL_HEIGHT = 316;
+const MIN_DOCK_HEIGHT = 128;
 const HOVER_DIM_DELAY_MS = 240;
 const READABLE_OVERVIEW_MIN_ZOOM = 0.62;
 const MIN_KEEP_ZOOM = 0.55;
@@ -245,9 +244,10 @@ function CanvasInner({
     target: string;
   } | null>(null);
 
-  // Per-node Ask AI (MCP Q&A) input & copy feedback
+  // Per-node Ask AI (MCP Q&A) input, copy feedback & floating Q&A popover toggle
   const [askAiDraft, setAskAiDraft] = useState('');
   const [copiedQuestionId, setCopiedQuestionId] = useState<string | null>(null);
+  const [aiQaPopoverOpen, setAiQaPopoverOpen] = useState(false);
 
   const { fitBounds, setViewport, getViewport } = useReactFlow();
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1948,6 +1948,7 @@ function CanvasInner({
       };
       onChangeMachine(next);
       setAskAiDraft('');
+      setAiQaPopoverOpen(true);
     },
     [machine, onChangeMachine],
   );
@@ -1995,19 +1996,109 @@ function CanvasInner({
   const renderNodeAiSection = (stateId: string, node: StateNodeConfig) => {
     const questions = node.meta?.aiQuestions ?? [];
     return (
-      <div className="mt-2 shrink-0 border-t border-slate-200/80 pt-2 dark:border-slate-800/80">
-        {/* Compact Horizontal AI Collaboration Bar: Target Node Badge + AI Prompt Note + Ask AI (MCP) */}
-        <div className="flex flex-col gap-2 md:flex-row md:items-center">
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-300">
-              <Sparkles className="h-3 w-3" />
-              <span>{t.aiTargetNodeLabel}：</span>
-              <span>{stateId}</span>
-            </span>
-          </div>
+      <div className="relative mt-2 shrink-0 border-t border-slate-200/80 pt-2 dark:border-slate-800/80">
+        {/* Upward-anchored Q&A Popover (never steals height from description or Next-Step Action buttons!) */}
+        {questions.length > 0 && aiQaPopoverOpen && (
+          <div className="absolute bottom-full right-0 z-30 mb-1.5 flex max-h-[220px] w-full max-w-[560px] flex-col overflow-hidden rounded-xl border border-violet-500/35 bg-white/98 shadow-2xl backdrop-blur dark:border-violet-500/35 dark:bg-slate-900/98">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-violet-500/[0.06] px-3 py-1.5 dark:border-slate-800 dark:bg-violet-950/40">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>{t.aiAskHeading}</span>
+                <span className="rounded bg-violet-500/15 px-1.5 py-0.2 font-mono text-[10px]">
+                  {stateId} · {questions.length}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setAiQaPopoverOpen(false)}
+                className="rounded p-0.5 text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2.5">
+              {questions.map((q) => (
+                <div
+                  key={q.id}
+                  className="rounded-lg border border-slate-200/90 bg-slate-50/90 p-2 text-xs dark:border-slate-800 dark:bg-slate-950/75"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
+                            q.status === 'answered'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          {q.status === 'answered' ? t.aiAskAnsweredBadge : t.aiAskPendingBadge}
+                        </span>
+                        <span className="break-words font-medium text-slate-800 dark:text-slate-100">
+                          {q.question}
+                        </span>
+                      </div>
+                      {q.answer && (
+                        <div className="mt-1.5 whitespace-pre-wrap break-words rounded border border-emerald-500/20 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-slate-700 dark:text-slate-200">
+                          {q.answer}
+                        </div>
+                      )}
+                    </div>
 
-          <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 md:grid-cols-2">
-            <div className="flex items-center gap-1.5 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] px-2 py-1 dark:border-violet-500/30 dark:bg-violet-950/25">
+                    <div className="flex shrink-0 items-center gap-1">
+                      {q.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyAskPrompt(stateId, q)}
+                          className="inline-flex items-center gap-1 rounded border border-violet-500/35 bg-violet-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700 transition hover:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/25"
+                        >
+                          {copiedQuestionId === q.id ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          {copiedQuestionId === q.id
+                            ? t.aiAskCopiedMcpPrompt
+                            : t.aiAskCopyMcpPrompt}
+                        </button>
+                      )}
+                      {q.status === 'answered' && q.answer && !isSimulateMode && (
+                        <button
+                          type="button"
+                          onClick={() => handleApplyAnswerToDesc(stateId, q.answer!)}
+                          className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-cyan-700 transition hover:bg-cyan-500/20 dark:text-cyan-300 dark:hover:bg-cyan-500/25"
+                        >
+                          {t.aiAskApplyToDesc}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteNodeQuestion(stateId, q.id)}
+                        title={t.aiAskDeleteTitle}
+                        className="rounded p-1 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-500"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Fixed Single-Row AI Collaboration Bar: Target Node Badge + AI Prompt Note + Ask AI (MCP) + Q&A Pill */}
+        <div className="flex flex-nowrap items-center gap-2">
+          <span
+            title={`${t.aiTargetNodeLabel}：${stateId}`}
+            className="inline-flex max-w-[200px] shrink-0 items-center gap-1 truncate rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 font-mono text-[11px] font-semibold text-violet-700 dark:text-violet-300"
+          >
+            <Sparkles className="h-3 w-3 shrink-0" />
+            <span className="truncate">{stateId}</span>
+          </span>
+
+          <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+            <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-violet-500/25 bg-violet-500/[0.04] px-2 py-1 dark:border-violet-500/30 dark:bg-violet-950/25">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
               <input
                 type="text"
@@ -2024,7 +2115,7 @@ function CanvasInner({
                 e.preventDefault();
                 handleAddNodeQuestion(stateId, askAiDraft);
               }}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1 dark:border-slate-700/80 dark:bg-slate-900/80"
+              className="flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2 py-1 dark:border-slate-700/80 dark:bg-slate-900/80"
             >
               <MessageSquare className="h-3.5 w-3.5 shrink-0 text-cyan-500" />
               <input
@@ -2044,79 +2135,22 @@ function CanvasInner({
               </button>
             </form>
           </div>
+
+          {questions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setAiQaPopoverOpen((v) => !v)}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                aiQaPopoverOpen
+                  ? 'border-violet-500 bg-violet-600 text-white'
+                  : 'border-violet-500/35 bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 dark:text-violet-300'
+              }`}
+            >
+              <MessageSquare className="h-3 w-3" />
+              <span>{t.aiQaCountBtn(questions.length)}</span>
+            </button>
+          )}
         </div>
-
-        {/* Q&A Thread (only rendered when questions exist; scrolls internally so overall dock height stays fixed!) */}
-        {questions.length > 0 && (
-          <div className="mt-1.5 max-h-[56px] space-y-1.5 overflow-y-auto pr-0.5">
-            {questions.map((q) => (
-              <div
-                key={q.id}
-                className="rounded-lg border border-slate-200/90 bg-slate-50/90 p-2 text-xs dark:border-slate-800 dark:bg-slate-900/85"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
-                          q.status === 'answered'
-                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-                        }`}
-                      >
-                        {q.status === 'answered' ? t.aiAskAnsweredBadge : t.aiAskPendingBadge}
-                      </span>
-                      <span className="break-words font-medium text-slate-800 dark:text-slate-100">
-                        {q.question}
-                      </span>
-                    </div>
-                    {q.answer && (
-                      <div className="mt-1.5 whitespace-pre-wrap break-words rounded border border-emerald-500/20 bg-emerald-500/[0.06] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-slate-700 dark:text-slate-200">
-                        {q.answer}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    {q.status === 'pending' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCopyAskPrompt(stateId, q)}
-                        className="inline-flex items-center gap-1 rounded border border-violet-500/35 bg-violet-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700 transition hover:bg-violet-500/20 dark:text-violet-300 dark:hover:bg-violet-500/25"
-                      >
-                        {copiedQuestionId === q.id ? (
-                          <Check className="h-3 w-3 text-emerald-500" />
-                        ) : (
-                          <Copy className="h-3 w-3" />
-                        )}
-                        {copiedQuestionId === q.id
-                          ? t.aiAskCopiedMcpPrompt
-                          : t.aiAskCopyMcpPrompt}
-                      </button>
-                    )}
-                    {q.status === 'answered' && q.answer && !isSimulateMode && (
-                      <button
-                        type="button"
-                        onClick={() => handleApplyAnswerToDesc(stateId, q.answer!)}
-                        className="rounded border border-cyan-500/35 bg-cyan-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-cyan-700 transition hover:bg-cyan-500/20 dark:text-cyan-300 dark:hover:bg-cyan-500/25"
-                      >
-                        {t.aiAskApplyToDesc}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteNodeQuestion(stateId, q.id)}
-                      title={t.aiAskDeleteTitle}
-                      className="rounded p-1 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-500"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     );
   };
@@ -3101,10 +3135,10 @@ function CanvasInner({
             </div>
           )}
 
-          {/* Unified Dock Header Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-3.5 py-1.5 dark:border-slate-800/80 dark:bg-slate-900/75">
+          {/* Unified Dock Header Bar (single-line, zero duplication) */}
+          <div className="flex flex-nowrap items-center justify-between gap-2 border-b border-slate-200/80 bg-slate-50/70 px-3.5 py-1.5 dark:border-slate-800/80 dark:bg-slate-900/75">
             {/* Left: Contextual Tab Pills */}
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <div className="flex min-w-0 items-center gap-1 overflow-hidden">
               {isSimulateMode && simActiveState && (
                 <button
                   type="button"
@@ -3200,34 +3234,24 @@ function CanvasInner({
             </div>
 
             {/* Right: Context Action Buttons + Collapse/Close */}
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
                 <>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isMultiRegionActive
-                        ? focusAllRegionsOverview(nodes, 340)
-                        : focusActiveSimulationView(nodes, 340)
-                    }
-                    title={isMultiRegionActive ? t.dockFocusAllRegionsBtn : t.dockFocusNodeBtn}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
-                  >
-                    <LocateFixed className="h-3 w-3" />
-                    <span className="hidden sm:inline">
-                      {isMultiRegionActive ? t.dockFocusAllRegionsBtn : t.dockFocusNodeBtn}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => fitFullGraph(nodes, edges, 300)}
-                    title={t.dockFitAllBtn}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
-                  >
-                    <Maximize2 className="h-3 w-3" />
-                    <span className="hidden xl:inline">{t.dockFitAllBtn}</span>
-                  </button>
+                  {/* Replaced redundant All Regions / Fit All buttons with compact step counter (+ locate for flat mode) */}
+                  <span className="shrink-0 whitespace-nowrap rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {t.dockStepCount(simLogs.length)}
+                  </span>
+                  {!isMultiRegionActive && (
+                    <button
+                      type="button"
+                      onClick={() => focusActiveSimulationView(nodes, 340)}
+                      title={t.dockFocusNodeBtn}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                    >
+                      <LocateFixed className="h-3 w-3" />
+                      <span className="hidden sm:inline">{t.dockFocusNodeBtn}</span>
+                    </button>
+                  )}
 
                   <div className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-800" />
 
@@ -3401,9 +3425,9 @@ function CanvasInner({
               {/* TAB 1: SIMULATION CONTROL & FULL STATE DESCRIPTION */}
               {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
                 isMultiRegionActive && !simDone && activeSimLane ? (
-                  /* PARALLEL MULTI-REGION CONSOLE (Fixed component heights, internal scrollbars, single-line region dropdown!) */
+                  /* PARALLEL MULTI-REGION CONSOLE (Fixed card headers, generous height, downstream decision actions always front-and-center!) */
                   <div className="flex min-h-0 flex-1 flex-col gap-2">
-                    {/* Row 1: Single-Line Region Dropdown Selector (never wraps, auto-syncs with canvas selection!) + Compact Join Progress */}
+                    {/* Row 1: Single-Line Region Dropdown Selector (never wraps, auto-syncs with canvas selection!) + Locate Current */}
                     {(() => {
                       const activeDotCls =
                         REGION_DOT_COLORS[activeSimLane.accentIndex % REGION_DOT_COLORS.length]!;
@@ -3414,7 +3438,7 @@ function CanvasInner({
                         ),
                       );
                       return (
-                        <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2.5 border-b border-slate-200/80 pb-2 dark:border-slate-800/80">
+                        <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2.5">
                           <div className="flex min-w-0 flex-1 items-center gap-2">
                             <span
                               className={`h-2.5 w-2.5 shrink-0 rounded-full ${activeDotCls}`}
@@ -3426,7 +3450,7 @@ function CanvasInner({
                             >
                               {t.simRegionSelectLabel}
                             </label>
-                            <div className="relative flex min-w-0 max-w-[340px] flex-1 items-center">
+                            <div className="relative flex min-w-0 max-w-[360px] flex-1 items-center">
                               <select
                                 id="sim-region-select"
                                 data-testid="sim-region-select"
@@ -3475,45 +3499,52 @@ function CanvasInner({
                             </span>
                           </div>
 
-                          {/* Compact Join Progress & Step Pill */}
-                          <div
-                            title={
-                              simLogs.length === 0
-                                ? t.simParallelStartHint(parallelSimView.lanes.length)
-                                : t.simJoinProgress(
-                                    parallelSimView.doneRegionPaths.size,
-                                    parallelSimView.lanes.length,
-                                    parallelSimView.onDoneTarget,
-                                  )
-                            }
-                            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400"
-                          >
-                            <div className="hidden h-1.5 w-14 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800 sm:block">
-                              <div
-                                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                                style={{
-                                  width: `${Math.round(
-                                    (parallelSimView.doneRegionPaths.size /
-                                      Math.max(1, parallelSimView.lanes.length)) *
-                                      100,
-                                  )}%`,
-                                }}
-                              />
+                          <div className="flex shrink-0 items-center gap-2">
+                            <div
+                              title={
+                                simLogs.length === 0
+                                  ? t.simParallelStartHint(parallelSimView.lanes.length)
+                                  : t.simJoinProgress(
+                                      parallelSimView.doneRegionPaths.size,
+                                      parallelSimView.lanes.length,
+                                      parallelSimView.onDoneTarget,
+                                    )
+                              }
+                              className="hidden items-center gap-2 whitespace-nowrap md:flex"
+                            >
+                              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                                <div
+                                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                  style={{
+                                    width: `${Math.round(
+                                      (parallelSimView.doneRegionPaths.size /
+                                        Math.max(1, parallelSimView.lanes.length)) *
+                                        100,
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                              {parallelSimView.onDoneTarget && (
+                                <span className="font-mono text-[10.5px] text-violet-600 dark:text-violet-300">
+                                  onDone → {parallelSimView.onDoneTarget}
+                                </span>
+                              )}
                             </div>
-                            {parallelSimView.onDoneTarget && (
-                              <span className="hidden font-mono text-[10.5px] text-violet-600 dark:text-violet-300 md:inline">
-                                onDone → {parallelSimView.onDoneTarget}
-                              </span>
-                            )}
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                              {t.dockStepCount(simLogs.length)}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => focusNodeUpperThird(activeSimLane.leafPath, nodes, 320)}
+                              title={t.dockFocusThisRegionTooltip}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
+                            >
+                              <LocateFixed className="h-3 w-3" />
+                              {t.dockFocusNodeBtn}
+                            </button>
                           </div>
                         </div>
                       );
                     })()}
 
-                    {/* Row 2: Active Region 2-Column Stage (Full Description Left + Scoped Next-Step Actions Right) */}
+                    {/* Row 2: ALWAYS 2-Column Side-by-Side Decision Stage (Fixed-Header Cards, never stacks or clips downstream buttons!) */}
                     {(() => {
                       const lane = activeSimLane;
                       const cap = formatCapacity(lane.regionNode?.meta?.capacity);
@@ -3522,214 +3553,241 @@ function CanvasInner({
                       const nextUnfinished = parallelSimView.lanes.find(
                         (l) => !l.isFinal && l.regionPath !== lane.regionPath,
                       );
+                      // Only show guards relevant to THIS region (and container-level global events) so guards from other regions never crowd out actions!
+                      const scopedGuards = Array.from(
+                        new Set(
+                          [...lane.events, ...parallelSimView.globalEvents].flatMap((ev) =>
+                            ev.targets.map((tr) => tr.guard).filter((g): g is string => Boolean(g)),
+                          ),
+                        ),
+                      );
 
                       return (
-                        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
-                          {/* Left: Active Region's Current State + Scrollable Full Description */}
-                          <div className="flex min-h-0 flex-col gap-1.5 lg:col-span-5">
-                            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                        <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+                          {/* Left Card: Active Region's Current State (Fixed Header) + Scrollable Description */}
+                          <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/75 dark:border-slate-800 dark:bg-slate-900/75">
+                            <div
+                              data-testid="sim-desc-header"
+                              className="flex h-[34px] shrink-0 items-center justify-between gap-1.5 border-b border-slate-200/80 bg-slate-100/80 px-3 dark:border-slate-800 dark:bg-slate-900/95"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="inline-flex min-w-0 items-center gap-1 truncate rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11.5px] font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                                   {lane.isFinal ? (
-                                    <CheckCircle2 className="h-3 w-3" />
+                                    <CheckCircle2 className="h-3 w-3 shrink-0" />
                                   ) : isAtRegionInitial ? (
-                                    <Play className="h-2.5 w-2.5 fill-current" />
+                                    <Play className="h-2.5 w-2.5 shrink-0 fill-current" />
                                   ) : (
-                                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                                   )}
-                                  {lane.regionName}.{lane.leafName}
+                                  <span className="truncate">
+                                    {lane.regionName}.{lane.leafName}
+                                  </span>
                                 </span>
                                 {isAtRegionInitial && (
-                                  <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                                  <span className="shrink-0 rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
                                     {t.nodeStartBadge}
                                   </span>
                                 )}
-                                {cap && (
-                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                                    <Gauge className="h-2.5 w-2.5" />
-                                    {cap}
-                                  </span>
-                                )}
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => focusNodeUpperThird(lane.leafPath, nodes, 320)}
-                                title={t.dockFocusThisRegionTooltip}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                              >
-                                <LocateFixed className="h-3 w-3" />
-                                {t.dockFocusNodeBtn}
-                              </button>
+                              {cap && (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                  <Gauge className="h-2.5 w-2.5" />
+                                  {cap}
+                                </span>
+                              )}
                             </div>
 
-                            <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
+                            <div
+                              data-testid="sim-desc-body"
+                              className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-100"
+                            >
                               {lane.leafNode?.description || t.dockNoDesc}
                             </div>
                           </div>
 
-                          {/* Right: Scoped Next-Step Actions (internally scrollable) + Global Events + Inline Guards */}
-                          <div className="flex min-h-0 flex-col justify-between gap-1.5 border-t border-slate-200/80 pt-2 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
-                            {lane.isFinal ? (
-                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                                <span className="inline-flex items-center gap-1.5">
-                                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                                  {t.simRegionDoneWaiting}
-                                </span>
-                                {nextUnfinished && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      activeSimRegionPathRef.current = nextUnfinished.regionPath;
-                                      setActiveSimRegionPath(nextUnfinished.regionPath);
-                                      panNodeToUpperThirdKeepingZoom(
-                                        nextUnfinished.leafPath,
-                                        nodesRef.current,
-                                        320,
-                                      );
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-500"
-                                  >
-                                    {t.simNextUnfinishedRegion}: {nextUnfinished.regionName}
-                                    <ChevronRight className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </div>
-                            ) : lane.events.length === 0 ? (
-                              <div className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
-                                {t.simNoEventsIdle}
-                              </div>
-                            ) : (
-                              <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                          {/* Right Card: Next-Step Decision Actions (Fixed Header + Generous Scrollable Body + Fixed-Label Compact Footers) */}
+                          <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-xl border border-emerald-500/25 bg-white/90 dark:border-emerald-500/20 dark:bg-slate-900/75">
+                            <div
+                              data-testid="sim-actions-header"
+                              className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-emerald-500/[0.06] px-3 dark:border-slate-800 dark:bg-emerald-950/35"
+                            >
+                              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-800 dark:text-emerald-200">
+                                <Play className="h-3 w-3 fill-current text-emerald-500" />
+                                <span>{t.simNextActionsTitle}</span>
+                              </span>
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                {t.simBranchesCount(lane.events.length)}
+                              </span>
+                            </div>
+
+                            <div
+                              data-testid="sim-actions-body"
+                              className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5"
+                            >
+                              {lane.isFinal ? (
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                                    {t.simRegionDoneWaiting}
+                                  </span>
+                                  {nextUnfinished && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        activeSimRegionPathRef.current = nextUnfinished.regionPath;
+                                        setActiveSimRegionPath(nextUnfinished.regionPath);
+                                        panNodeToUpperThirdKeepingZoom(
+                                          nextUnfinished.leafPath,
+                                          nodesRef.current,
+                                          320,
+                                        );
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-500"
+                                    >
+                                      {t.simNextUnfinishedRegion}: {nextUnfinished.regionName}
+                                      <ChevronRight className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              ) : lane.events.length === 0 ? (
+                                <div className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
+                                  {t.simNoEventsIdle}
+                                </div>
+                              ) : (
                                 <div className="flex flex-wrap gap-2">
                                   {lane.events.map((ev) => {
-                                  const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
-                                  const firstBranch = ev.targets[0];
-                                  const blocked = !activeBranch;
-                                  const tone = classifyEventTone(ev.event, ev.kind);
-                                  const rawTrigger =
-                                    ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
-                                  const display =
-                                    ev.kind === 'after' ? `⏱ ${ev.event}ms` : ev.event;
+                                    const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
+                                    const firstBranch = ev.targets[0];
+                                    const blocked = !activeBranch;
+                                    const tone = classifyEventTone(ev.event, ev.kind);
+                                    const rawTrigger =
+                                      ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
+                                    const display =
+                                      ev.kind === 'after' ? `⏱ ${ev.event}ms` : ev.event;
 
-                                  const btnTone = blocked
-                                    ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
-                                    : tone === 'error'
-                                      ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/28'
-                                      : tone === 'timeout'
-                                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/28'
-                                        : 'border-emerald-500/60 bg-emerald-600 text-white shadow-xs hover:bg-emerald-500';
+                                    const btnTone = blocked
+                                      ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                                      : tone === 'error'
+                                        ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/28'
+                                        : tone === 'timeout'
+                                          ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/28'
+                                          : 'border-emerald-500/60 bg-emerald-600 text-white shadow-xs hover:bg-emerald-500';
 
-                                  return (
-                                    <button
-                                      key={`${ev.sourcePath}-${ev.kind}-${ev.event}`}
-                                      type="button"
-                                      disabled={blocked}
-                                      onMouseEnter={() => {
-                                        if (!blocked && activeBranch?.resolvedTargetPath) {
-                                          setHoveredSimPreview({
-                                            source: ev.sourcePath,
-                                            target: activeBranch.resolvedTargetPath,
-                                          });
-                                        }
-                                      }}
-                                      onMouseLeave={() => setHoveredSimPreview(null)}
-                                      onClick={() => {
-                                        setAutoPlaying(false);
-                                        setHoveredSimPreview(null);
-                                        setSelectedStateId(null);
-                                        setHoveredStateId(null);
-                                        setHoveredEdgeId(null);
-                                        onSimSendEvent(rawTrigger, `[${lane.regionName}] ${display}`);
-                                      }}
-                                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
-                                    >
-                                      <Play className="h-3 w-3 fill-current opacity-85" />
-                                      <span>{display}</span>
-                                      <span className="text-[11px] font-normal opacity-90">
-                                        {activeBranch
-                                          ? `→ ${activeBranch.target}`
-                                          : `${firstBranch?.guard ? `[${firstBranch.guard}] ` : ''}${t.simGuardBlocked}`}
-                                      </span>
-                                      {blocked && <Shield className="h-3 w-3" />}
-                                    </button>
-                                  );
-                                })}
+                                    return (
+                                      <button
+                                        key={`${ev.sourcePath}-${ev.kind}-${ev.event}`}
+                                        type="button"
+                                        disabled={blocked}
+                                        onMouseEnter={() => {
+                                          if (!blocked && activeBranch?.resolvedTargetPath) {
+                                            setHoveredSimPreview({
+                                              source: ev.sourcePath,
+                                              target: activeBranch.resolvedTargetPath,
+                                            });
+                                          }
+                                        }}
+                                        onMouseLeave={() => setHoveredSimPreview(null)}
+                                        onClick={() => {
+                                          setAutoPlaying(false);
+                                          setHoveredSimPreview(null);
+                                          setSelectedStateId(null);
+                                          clearHoverFocusImmediate();
+                                          onSimSendEvent(rawTrigger, `[${lane.regionName}] ${display}`);
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
+                                      >
+                                        <Play className="h-3 w-3 fill-current opacity-85" />
+                                        <span>{display}</span>
+                                        <span className="text-[11px] font-normal opacity-90">
+                                          {activeBranch
+                                            ? `→ ${activeBranch.target}`
+                                            : `${firstBranch?.guard ? `[${firstBranch.guard}] ` : ''}${t.simGuardBlocked}`}
+                                        </span>
+                                        {blocked && <Shield className="h-3 w-3" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Compact Fixed-Label Footer: Container-Level Global Events */}
+                            {parallelSimView.globalEvents.length > 0 && (
+                              <div className="flex shrink-0 items-center gap-2 border-t border-slate-200/80 bg-slate-50/75 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-950/45">
+                                <span className="shrink-0 whitespace-nowrap text-[10.5px] font-semibold text-violet-600 dark:text-violet-300">
+                                  {t.simGlobalEventsShortLabel}
+                                </span>
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                                  {parallelSimView.globalEvents.map((ev) => {
+                                    const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
+                                    const blocked = !activeBranch;
+                                    const rawTrigger =
+                                      ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
+                                    const display =
+                                      ev.kind === 'after' ? `⏱ ${ev.event}ms` : ev.event;
+                                    return (
+                                      <button
+                                        key={`global-${ev.sourcePath}-${ev.event}`}
+                                        type="button"
+                                        disabled={blocked}
+                                        onMouseEnter={() => {
+                                          if (!blocked && activeBranch?.resolvedTargetPath) {
+                                            setHoveredSimPreview({
+                                              source: ev.sourcePath,
+                                              target: activeBranch.resolvedTargetPath,
+                                            });
+                                          }
+                                        }}
+                                        onMouseLeave={() => setHoveredSimPreview(null)}
+                                        onClick={() => {
+                                          setAutoPlaying(false);
+                                          setHoveredSimPreview(null);
+                                          clearHoverFocusImmediate();
+                                          onSimSendEvent(rawTrigger, display);
+                                        }}
+                                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-violet-500/40 bg-violet-500/12 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-violet-700 transition hover:bg-violet-500/20 disabled:opacity-40 dark:text-violet-300"
+                                      >
+                                        <Play className="h-2.5 w-2.5 fill-current" />
+                                        <span>{display}</span>
+                                        {activeBranch && (
+                                          <span className="text-[10px] font-normal opacity-85">
+                                            → {activeBranch.target}
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               </div>
                             )}
 
-                            {/* Container-Level Global Events (if declared directly on the parallel container) */}
-                            {parallelSimView.globalEvents.length > 0 && (
-                              <div className="flex max-h-[38px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
-                                <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                                  {t.simContainerGlobalEvents}
-                                </span>
-                                {parallelSimView.globalEvents.map((ev) => {
-                                  const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
-                                  const blocked = !activeBranch;
-                                  const rawTrigger =
-                                    ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
-                                  const display =
-                                    ev.kind === 'after' ? `⏱ after ${ev.event}ms` : ev.event;
-                                  return (
-                                    <button
-                                      key={`global-${ev.sourcePath}-${ev.event}`}
-                                      type="button"
-                                      disabled={blocked}
-                                      onMouseEnter={() => {
-                                        if (!blocked && activeBranch?.resolvedTargetPath) {
-                                          setHoveredSimPreview({
-                                            source: ev.sourcePath,
-                                            target: activeBranch.resolvedTargetPath,
-                                          });
-                                        }
-                                      }}
-                                      onMouseLeave={() => setHoveredSimPreview(null)}
-                                      onClick={() => {
-                                        setAutoPlaying(false);
-                                        setHoveredSimPreview(null);
-                                        onSimSendEvent(rawTrigger, display);
-                                      }}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/12 px-2 py-1 font-mono text-[11px] font-semibold text-violet-700 transition hover:bg-violet-500/20 disabled:opacity-40 dark:text-violet-300"
-                                    >
-                                      <Play className="h-2.5 w-2.5 fill-current" />
-                                      <span>{display}</span>
-                                      {activeBranch && (
-                                        <span className="text-[10px] font-normal opacity-85">
-                                          → {activeBranch.target}
-                                        </span>
-                                      )}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {/* Inline Guard Switches */}
-                            {activeSimGuardNames.length > 0 && (
-                              <div className="flex max-h-[38px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
-                                <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                            {/* Compact Fixed-Label Footer: Active-Region Guards ONLY */}
+                            {scopedGuards.length > 0 && (
+                              <div className="flex shrink-0 items-center gap-2 border-t border-slate-200/80 bg-slate-50/75 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-950/45">
+                                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
                                   <Shield className="h-3 w-3 text-amber-500" />
-                                  {t.dockSimGuardsInline}
+                                  {t.simGuardsShortLabel}
                                 </span>
-                                {activeSimGuardNames.map((g) => {
-                                  const enabled = simGuardValues[g] ?? true;
-                                  return (
-                                    <button
-                                      key={g}
-                                      type="button"
-                                      onClick={() => onSimToggleGuard(g, !enabled)}
-                                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium transition ${
-                                        enabled
-                                          ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
-                                          : 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:text-rose-300 dark:hover:bg-rose-500/25'
-                                      }`}
-                                    >
-                                      <span>{g}</span>
-                                      <span className="font-bold">{enabled ? 'true' : 'false'}</span>
-                                    </button>
-                                  );
-                                })}
+                                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                                  {scopedGuards.map((g) => {
+                                    const enabled = simGuardValues[g] ?? true;
+                                    return (
+                                      <button
+                                        key={g}
+                                        type="button"
+                                        onClick={() => onSimToggleGuard(g, !enabled)}
+                                        className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium transition ${
+                                          enabled
+                                            ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
+                                            : 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:text-rose-300 dark:hover:bg-rose-500/25'
+                                        }`}
+                                      >
+                                        <span>{g}</span>
+                                        <span className="font-bold">{enabled ? 'true' : 'false'}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             )}
                           </div>
@@ -3738,58 +3796,61 @@ function CanvasInner({
                     })()}
                   </div>
                 ) : (
-                <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
-                    {/* Left: Current State Identity + onDone Banner + Scrollable Description + Trail */}
-                    <div className="flex min-h-0 flex-col gap-1.5 lg:col-span-5">
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+                  {/* Left Card: Current State Identity (Fixed Header) + Scrollable Description + Fixed Breadcrumb Footer */}
+                  <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/75 dark:border-slate-800 dark:bg-slate-900/75">
+                    <div
+                      data-testid="sim-desc-header"
+                      className="flex h-[34px] shrink-0 items-center justify-between gap-1.5 border-b border-slate-200/80 bg-slate-100/80 px-3 dark:border-slate-800 dark:bg-slate-900/95"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-[11.5px] font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                           <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                          <span className="break-all">
+                          <span className="truncate">
                             {t.simHudCurrent}：{simActiveState}
                           </span>
                         </span>
-
                         {activeSimNode?.meta?.isAsync && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
                             <Zap className="h-2.5 w-2.5" />
                             ASYNC
                             {activeSimNode.meta.timeoutMs ? ` · ${activeSimNode.meta.timeoutMs}ms` : ''}
                           </span>
                         )}
                         {activeSimNode?.type === 'final' && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                             <CheckCircle2 className="h-2.5 w-2.5" />
                             FINAL
                           </span>
                         )}
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                          {t.dockStepCount(simLogs.length)}
+                      </div>
+                    </div>
+
+                    {simLastOnDone && (
+                      <div className="flex shrink-0 items-center gap-1.5 border-b border-violet-500/25 bg-violet-500/10 px-3 py-1 text-[11px] font-semibold text-violet-800 dark:bg-violet-950/45 dark:text-violet-200">
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                        <span className="truncate">
+                          {t.simOnDoneBanner(
+                            shortStateName(simLastOnDone.containerPath),
+                            shortStateName(simLastOnDone.targetPath),
+                          )}
                         </span>
                       </div>
+                    )}
 
-                      {/* onDone Join Fired Banner */}
-                      {simLastOnDone && (
-                        <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/12 px-2.5 py-1 text-[11.5px] font-semibold text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/45 dark:text-violet-200">
-                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
-                          <span>
-                            {t.simOnDoneBanner(
-                              shortStateName(simLastOnDone.containerPath),
-                              shortStateName(simLastOnDone.targetPath),
-                            )}
-                          </span>
-                        </div>
-                      )}
+                    <div
+                      data-testid="sim-desc-body"
+                      className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-100"
+                    >
+                      {activeSimNodeDesc || t.dockNoDesc}
+                    </div>
 
-                      {/* Full Business Description (internally scrollable on overflow) */}
-                      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
-                        {activeSimNodeDesc || t.dockNoDesc}
-                      </div>
-
-                      {/* Clickable Breadcrumb Trail */}
-                      <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap text-[10.5px] text-slate-500 dark:text-slate-400">
-                        <span className="mr-0.5 font-medium">{t.simTrailLabel}</span>
+                    {/* Fixed Non-Scrolling Footer: Clickable Breadcrumb Trail */}
+                    <div className="flex shrink-0 items-center gap-1.5 border-t border-slate-200/80 bg-slate-100/60 px-3 py-1.5 text-[10.5px] text-slate-500 dark:border-slate-800 dark:bg-slate-950/45 dark:text-slate-400">
+                      <span className="shrink-0 font-medium">{t.simTrailLabel}</span>
+                      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap">
                         {simTrail.map((st, idx) => (
-                          <span key={`${st}-${idx}`} className="inline-flex items-center gap-1">
+                          <span key={`${st}-${idx}`} className="inline-flex shrink-0 items-center gap-1">
                             {idx > 0 && <ChevronRight className="h-3 w-3 opacity-45" />}
                             <button
                               type="button"
@@ -3797,7 +3858,7 @@ function CanvasInner({
                               className={`rounded px-1.5 py-0.5 font-mono transition ${
                                 idx === simTrail.length - 1
                                   ? 'bg-emerald-500/18 font-semibold text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                                  : 'bg-slate-200/70 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                               }`}
                             >
                               {st}
@@ -3806,123 +3867,136 @@ function CanvasInner({
                         ))}
                       </div>
                     </div>
+                  </div>
 
-                    {/* Right: Actionable Event Buttons (internally scrollable) + Inline Contextual Guards */}
-                    <div className="flex min-h-0 flex-col justify-between gap-2 border-t border-slate-200/80 pt-2 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
-                    {simDone ? (
-                      <div className="flex h-full flex-col justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-4 py-3 text-emerald-700 dark:bg-emerald-950/35 dark:text-emerald-300">
-                        <div className="flex items-center gap-2 text-xs font-semibold">
-                          <CheckCircle2 className="h-4 w-4 shrink-0" />
-                          <span>{t.simDoneMessage(simActiveState)}</span>
-                        </div>
-                        <p className="text-[11.5px] text-slate-600 dark:text-slate-300">
-                          {t.simDoneHint}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="flex min-h-0 flex-1 flex-col gap-2">
-                        <div className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                          {t.simNextEventsHint}
-                        </div>
+                  {/* Right Card: Next-Step Decision Actions (Fixed Header + Generous Scrollable Body + Fixed-Label Guards Footer) */}
+                  <div className="col-span-7 flex min-h-0 flex-col overflow-hidden rounded-xl border border-emerald-500/25 bg-white/90 dark:border-emerald-500/20 dark:bg-slate-900/75">
+                    <div
+                      data-testid="sim-actions-header"
+                      className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-emerald-500/[0.06] px-3 dark:border-slate-800 dark:bg-emerald-950/35"
+                    >
+                      <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-emerald-800 dark:text-emerald-200">
+                        <Play className="h-3 w-3 fill-current text-emerald-500" />
+                        <span>{t.simNextActionsTitle}</span>
+                      </span>
+                      {!simDone && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          {t.simBranchesCount(simEvents.length)}
+                        </span>
+                      )}
+                    </div>
 
-                        {simEvents.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
-                            {t.simNoEventsIdle}
+                    <div
+                      data-testid="sim-actions-body"
+                      className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5"
+                    >
+                      {simDone ? (
+                        <div className="flex h-full flex-col justify-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/8 px-4 py-3 text-emerald-700 dark:bg-emerald-950/35 dark:text-emerald-300">
+                          <div className="flex items-center gap-2 text-xs font-semibold">
+                            <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            <span>{t.simDoneMessage(simActiveState)}</span>
                           </div>
-                        ) : (
-                          <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-                            <div className="flex flex-wrap gap-2">
-                              {simEvents.map((ev) => {
-                              const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
-                              const firstBranch = ev.targets[0];
-                              const blocked = !activeBranch;
-                              const tone = classifyEventTone(ev.event, ev.kind);
-                              const rawTrigger =
-                                ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
-                              const display =
-                                ev.kind === 'after' ? `⏱ after ${ev.event}ms` : ev.event;
+                          <p className="text-[11.5px] text-slate-600 dark:text-slate-300">
+                            {t.simDoneHint}
+                          </p>
+                        </div>
+                      ) : simEvents.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-slate-300 px-3 py-2 text-xs text-slate-400 dark:border-slate-700">
+                          {t.simNoEventsIdle}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {simEvents.map((ev) => {
+                            const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
+                            const firstBranch = ev.targets[0];
+                            const blocked = !activeBranch;
+                            const tone = classifyEventTone(ev.event, ev.kind);
+                            const rawTrigger =
+                              ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
+                            const display =
+                              ev.kind === 'after' ? `⏱ after ${ev.event}ms` : ev.event;
 
-                              const btnTone = blocked
-                                ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
-                                : tone === 'error'
-                                  ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/28'
-                                  : tone === 'timeout'
-                                    ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/28'
-                                    : 'border-emerald-500/60 bg-emerald-600 text-white shadow-xs hover:bg-emerald-500';
+                            const btnTone = blocked
+                              ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                              : tone === 'error'
+                                ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/28'
+                                : tone === 'timeout'
+                                  ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/28'
+                                  : 'border-emerald-500/60 bg-emerald-600 text-white shadow-xs hover:bg-emerald-500';
 
-                              return (
-                                <button
-                                  key={`${ev.sourcePath}-${ev.kind}-${ev.event}`}
-                                  type="button"
-                                  disabled={blocked}
-                                  onMouseEnter={() => {
-                                    if (!blocked && activeBranch?.resolvedTargetPath) {
-                                      setHoveredSimPreview({
-                                        source: ev.sourcePath,
-                                        target: activeBranch.resolvedTargetPath,
-                                      });
-                                    }
-                                  }}
-                                  onMouseLeave={() => setHoveredSimPreview(null)}
-                                  onClick={() => {
-                                    setAutoPlaying(false);
-                                    setHoveredSimPreview(null);
-                                    setSelectedStateId(null);
-                                    clearHoverFocusImmediate();
-                                    onSimSendEvent(
-                                      rawTrigger,
-                                      ev.regionLabel ? `[${ev.regionLabel}] ${display}` : display,
-                                    );
-                                  }}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
-                                >
-                                  {ev.regionLabel && (
-                                    <span className="rounded bg-black/15 px-1.5 py-0.2 text-[10px] font-bold tracking-tight dark:bg-white/15">
-                                      {ev.regionLabel}
-                                    </span>
-                                  )}
-                                  <Play className="h-3 w-3 fill-current opacity-85" />
-                                  <span>{display}</span>
-                                  <span className="text-[11px] font-normal opacity-90">
-                                    {activeBranch
-                                      ? `→ ${activeBranch.target}`
-                                      : `${firstBranch?.guard ? `[${firstBranch.guard}] ` : ''}${t.simGuardBlocked}`}
+                            return (
+                              <button
+                                key={`${ev.sourcePath}-${ev.kind}-${ev.event}`}
+                                type="button"
+                                disabled={blocked}
+                                onMouseEnter={() => {
+                                  if (!blocked && activeBranch?.resolvedTargetPath) {
+                                    setHoveredSimPreview({
+                                      source: ev.sourcePath,
+                                      target: activeBranch.resolvedTargetPath,
+                                    });
+                                  }
+                                }}
+                                onMouseLeave={() => setHoveredSimPreview(null)}
+                                onClick={() => {
+                                  setAutoPlaying(false);
+                                  setHoveredSimPreview(null);
+                                  setSelectedStateId(null);
+                                  clearHoverFocusImmediate();
+                                  onSimSendEvent(
+                                    rawTrigger,
+                                    ev.regionLabel ? `[${ev.regionLabel}] ${display}` : display,
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
+                              >
+                                {ev.regionLabel && (
+                                  <span className="rounded bg-black/15 px-1.5 py-0.2 text-[10px] font-bold tracking-tight dark:bg-white/15">
+                                    {ev.regionLabel}
                                   </span>
-                                  {blocked && <Shield className="h-3 w-3" />}
-                                </button>
-                              );
-                            })}
-                            </div>
-                          </div>
-                        )}
+                                )}
+                                <Play className="h-3 w-3 fill-current opacity-85" />
+                                <span>{display}</span>
+                                <span className="text-[11px] font-normal opacity-90">
+                                  {activeBranch
+                                    ? `→ ${activeBranch.target}`
+                                    : `${firstBranch?.guard ? `[${firstBranch.guard}] ` : ''}${t.simGuardBlocked}`}
+                                </span>
+                                {blocked && <Shield className="h-3 w-3" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
 
-                        {/* Inline Guard Switches for Current State */}
-                        {activeSimGuardNames.length > 0 && (
-                          <div className="flex max-h-[38px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
-                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                              <Shield className="h-3 w-3 text-amber-500" />
-                              {t.dockSimGuardsInline}
-                            </span>
-                            {activeSimGuardNames.map((g) => {
-                              const enabled = simGuardValues[g] ?? true;
-                              return (
-                                <button
-                                  key={g}
-                                  type="button"
-                                  onClick={() => onSimToggleGuard(g, !enabled)}
-                                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition ${
-                                    enabled
-                                      ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
-                                      : 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:text-rose-300 dark:hover:bg-rose-500/25'
-                                  }`}
-                                >
-                                  <span>{g}</span>
-                                  <span className="font-bold">{enabled ? 'true' : 'false'}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
+                    {/* Fixed-Label Compact Footer: Inline Guard Switches */}
+                    {!simDone && activeSimGuardNames.length > 0 && (
+                      <div className="flex shrink-0 items-center gap-2 border-t border-slate-200/80 bg-slate-50/75 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-950/45">
+                        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+                          <Shield className="h-3 w-3 text-amber-500" />
+                          {t.simGuardsShortLabel}
+                        </span>
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                          {activeSimGuardNames.map((g) => {
+                            const enabled = simGuardValues[g] ?? true;
+                            return (
+                              <button
+                                key={g}
+                                type="button"
+                                onClick={() => onSimToggleGuard(g, !enabled)}
+                                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium transition ${
+                                  enabled
+                                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
+                                    : 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:text-rose-300 dark:hover:bg-rose-500/25'
+                                }`}
+                              >
+                                <span>{g}</span>
+                                <span className="font-bold">{enabled ? 'true' : 'false'}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -3930,157 +4004,166 @@ function CanvasInner({
                 )
               )}
 
-              {/* TAB 2: READ-ONLY NODE / EDGE ANALYSIS PANEL (Fixed slot heights + internal scrolling) */}
+              {/* TAB 2: READ-ONLY NODE ANALYSIS PANEL (Fixed-Header Cards: Description + Separate Incoming/Outgoing Cards!) */}
               {effectiveDockTab === 'inspect' && selectedStateId && selectedNodeConfig && (
-                <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
-                    {/* Left: State Identity + Scrollable Description */}
-                    <div className="flex min-h-0 flex-col gap-1.5 lg:col-span-6">
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
-                          {selectedStateId}
+                <div className="grid min-h-0 flex-1 grid-cols-12 gap-3">
+                  {/* Left Card: State Identity (Fixed Header) + Scrollable Description */}
+                  <div className="col-span-5 flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50/75 dark:border-slate-800 dark:bg-slate-900/75">
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200/80 bg-slate-100/80 px-3 py-1.5 dark:border-slate-800 dark:bg-slate-900/95">
+                      <span className="truncate font-mono text-xs font-bold text-slate-900 dark:text-white">
+                        {selectedStateId}
+                      </span>
+                      {machine.initial === selectedStateId && (
+                        <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
+                          INITIAL
                         </span>
-                        {machine.initial === selectedStateId && (
-                          <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-700 dark:text-cyan-300">
-                            INITIAL
-                          </span>
-                        )}
-                        {selectedNodeConfig.meta?.isAsync && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
-                            <Zap className="h-2.5 w-2.5" />
-                            ASYNC
-                            {selectedNodeConfig.meta.timeoutMs
-                              ? ` · ${selectedNodeConfig.meta.timeoutMs}ms`
-                              : ''}
-                          </span>
-                        )}
-                        {selectedNodeConfig.type === 'final' && (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                            FINAL
-                          </span>
-                        )}
-                        {formatCapacity(selectedNodeConfig.meta?.capacity) && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                            <Gauge className="h-2.5 w-2.5" />
-                            {formatCapacity(selectedNodeConfig.meta?.capacity)}
-                          </span>
-                        )}
-                        {isSimulateMode && (
-                          <span className="text-[11px] text-slate-400">· {t.dockSimModeHint}</span>
-                        )}
-                      </div>
-
-                      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
-                        {selectedNodeConfig.description || t.dockNoDesc}
-                      </div>
-                    </div>
-
-                    {/* Right: Clickable Incoming / Outgoing Transitions & Node Health Issues (internally scrollable) */}
-                    <div className="flex min-h-0 flex-col gap-2 overflow-y-auto border-t border-slate-200/80 pt-2 pr-0.5 lg:col-span-6 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
-                    <div>
-                      <div className="mb-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        {t.dockIncomingLabel} ({selectedNodeTopology.incoming.length})
-                      </div>
-                      {selectedNodeTopology.incoming.length === 0 ? (
-                        <span className="text-xs text-slate-400">{t.dockNoTransitions}</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {selectedNodeTopology.incoming.map((inc, idx) => (
-                            <button
-                              key={`in-${inc.from}-${inc.event}-${idx}`}
-                              type="button"
-                              onClick={() => focusNode(inc.from)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
-                            >
-                              <span className="font-semibold text-cyan-600 dark:text-cyan-400">
-                                {inc.from}
-                              </span>
-                              <span className="opacity-50">via</span>
-                              <span>
-                                {inc.kind === 'onDone'
-                                  ? '⚡ onDone'
-                                  : inc.kind === 'after'
-                                    ? `⏱ ${inc.event}ms`
-                                    : inc.event}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
+                      )}
+                      {selectedNodeConfig.meta?.isAsync && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                          <Zap className="h-2.5 w-2.5" />
+                          ASYNC
+                          {selectedNodeConfig.meta.timeoutMs
+                            ? ` · ${selectedNodeConfig.meta.timeoutMs}ms`
+                            : ''}
+                        </span>
+                      )}
+                      {selectedNodeConfig.type === 'final' && (
+                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          FINAL
+                        </span>
+                      )}
+                      {formatCapacity(selectedNodeConfig.meta?.capacity) && (
+                        <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                          <Gauge className="h-2.5 w-2.5" />
+                          {formatCapacity(selectedNodeConfig.meta?.capacity)}
+                        </span>
                       )}
                     </div>
 
-                    <div>
-                      <div className="mb-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        {t.dockOutgoingLabel} ({selectedNodeTopology.outgoing.length})
+                    <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-100">
+                      {selectedNodeConfig.description || t.dockNoDesc}
+                    </div>
+                  </div>
+
+                  {/* Right Split: Two Independent Fixed-Header Cards for Incoming & Outgoing Transitions */}
+                  <div className="col-span-7 grid min-h-0 grid-cols-2 gap-2.5">
+                    {/* Sub-Card A: Incoming Transitions */}
+                    <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white/85 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-slate-100/75 px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-300">
+                        <span>{t.dockIncomingLabel}</span>
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.2 font-mono text-[10px] dark:bg-slate-800">
+                          {selectedNodeTopology.incoming.length}
+                        </span>
                       </div>
-                      {selectedNodeTopology.outgoing.length === 0 ? (
-                        <span className="text-xs text-slate-400">{t.dockNoTransitions}</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {selectedNodeTopology.outgoing.map((out, idx) => (
-                            <button
-                              key={`out-${out.to}-${out.event}-${idx}`}
-                              type="button"
-                              onClick={() => focusNode(out.to)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
-                            >
-                              <span className="font-semibold">
-                                {out.kind === 'onDone'
-                                  ? '⚡ onDone'
-                                  : out.kind === 'after'
-                                    ? `⏱ ${out.event}ms`
-                                    : out.event}
-                              </span>
-                              {out.guard && (
-                                <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700 dark:text-amber-300">
-                                  {out.guard}
+                      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+                        {selectedNodeTopology.incoming.length === 0 ? (
+                          <span className="text-xs text-slate-400">{t.dockNoTransitions}</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedNodeTopology.incoming.map((inc, idx) => (
+                              <button
+                                key={`in-${inc.from}-${inc.event}-${idx}`}
+                                type="button"
+                                onClick={() => focusNode(inc.from)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
+                              >
+                                <span className="font-semibold text-cyan-600 dark:text-cyan-400">
+                                  {inc.from}
                                 </span>
-                              )}
-                              <span className="opacity-50">→</span>
-                              <span className="font-semibold text-cyan-600 dark:text-cyan-400">
-                                {out.to}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                                <span className="opacity-50">via</span>
+                                <span>
+                                  {inc.kind === 'onDone'
+                                    ? '⚡ onDone'
+                                    : inc.kind === 'after'
+                                      ? `⏱ ${inc.event}ms`
+                                      : inc.event}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    {selectedNodeIssues.length > 0 && (
-                      <div className="space-y-1">
-                        {selectedNodeIssues.map((issue, idx) => (
-                          <div
-                            key={`ni-${issue.code}-${idx}`}
-                            className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px] ${
-                              issue.severity === 'error'
-                                ? 'border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-200'
-                                : 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200'
-                            }`}
-                          >
-                            {issue.severity === 'error' ? (
-                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
-                            ) : (
-                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-                            )}
-                            <div>
-                              <div className="font-medium">{issue.message}</div>
-                              <div className="opacity-80">{issue.suggestion}</div>
-                            </div>
-                          </div>
-                        ))}
+                    {/* Sub-Card B: Outgoing Transitions + Node Health Issues */}
+                    <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white/85 dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="flex shrink-0 items-center justify-between border-b border-slate-200/80 bg-slate-100/75 px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-300">
+                        <span>{t.dockOutgoingLabel}</span>
+                        <span className="rounded bg-slate-200/80 px-1.5 py-0.2 font-mono text-[10px] dark:bg-slate-800">
+                          {selectedNodeTopology.outgoing.length}
+                        </span>
                       </div>
-                    )}
+                      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+                        {selectedNodeTopology.outgoing.length === 0 ? (
+                          <span className="text-xs text-slate-400">{t.dockNoTransitions}</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedNodeTopology.outgoing.map((out, idx) => (
+                              <button
+                                key={`out-${out.to}-${out.event}-${idx}`}
+                                type="button"
+                                onClick={() => focusNode(out.to)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
+                              >
+                                <span className="font-semibold">
+                                  {out.kind === 'onDone'
+                                    ? '⚡ onDone'
+                                    : out.kind === 'after'
+                                      ? `⏱ ${out.event}ms`
+                                      : out.event}
+                                </span>
+                                {out.guard && (
+                                  <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700 dark:text-amber-300">
+                                    {out.guard}
+                                  </span>
+                                )}
+                                <span className="opacity-50">→</span>
+                                <span className="font-semibold text-cyan-600 dark:text-cyan-400">
+                                  {out.to}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {selectedNodeIssues.length > 0 && (
+                          <div className="space-y-1 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+                            {selectedNodeIssues.map((issue, idx) => (
+                              <div
+                                key={`ni-${issue.code}-${idx}`}
+                                className={`flex items-start gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                                  issue.severity === 'error'
+                                    ? 'border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-200'
+                                    : 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200'
+                                }`}
+                              >
+                                {issue.severity === 'error' ? (
+                                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
+                                ) : (
+                                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                                )}
+                                <div>
+                                  <div className="font-medium">{issue.message}</div>
+                                  <div className="opacity-80">{issue.suggestion}</div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 2B: READ-ONLY EDGE ANALYSIS PANEL */}
+              {/* TAB 2B: READ-ONLY EDGE ANALYSIS PANEL (Fixed-Header Card) */}
               {effectiveDockTab === 'inspect' && !selectedStateId && liveSelectedEdge?.data && (
-                <div className="flex min-h-0 flex-1 flex-col gap-2">
-                  <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white/85 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-200/80 bg-slate-100/75 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/95">
                     <button
                       type="button"
                       onClick={() => focusNode(liveSelectedEdge.data!.sourceState)}
-                      className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-cyan-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-slate-700"
+                      className="rounded-md bg-white px-2 py-0.5 font-mono font-semibold text-cyan-700 shadow-2xs hover:bg-slate-50 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-slate-700"
                     >
                       {liveSelectedEdge.data.sourceState}
                     </button>
@@ -4088,47 +4171,47 @@ function CanvasInner({
                     <button
                       type="button"
                       onClick={() => focusNode(liveSelectedEdge.data!.targetState)}
-                      className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-cyan-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-slate-700"
+                      className="rounded-md bg-white px-2 py-0.5 font-mono font-semibold text-cyan-700 shadow-2xs hover:bg-slate-50 dark:bg-slate-800 dark:text-cyan-300 dark:hover:bg-slate-700"
                     >
                       {liveSelectedEdge.data.targetState}
                     </button>
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                  <div className="min-h-0 flex-1 overflow-y-auto p-3">
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       {liveSelectedEdge.data.items.map((item, idx) => (
-                      <div
-                        key={`ei-${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
-                        className="rounded-lg border border-slate-200 bg-slate-50/90 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/80"
-                      >
-                        <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
-                          {item.kind === 'onDone'
-                            ? '⚡ onDone'
-                            : item.kind === 'after'
-                              ? `⏱ after ${item.event}ms`
-                              : item.event}
+                        <div
+                          key={`ei-${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
+                          className="rounded-lg border border-slate-200 bg-slate-50/90 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/80"
+                        >
+                          <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                            {item.kind === 'onDone'
+                              ? '⚡ onDone'
+                              : item.kind === 'after'
+                                ? `⏱ after ${item.event}ms`
+                                : item.event}
+                          </div>
+                          {item.guard && (
+                            <div className="mt-1 font-mono text-[11px] text-amber-700 dark:text-amber-300">
+                              Guard: {item.guard}
+                            </div>
+                          )}
+                          {item.actions.length > 0 && (
+                            <div className="mt-1 font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
+                              Actions: {item.actions.join(', ')}
+                            </div>
+                          )}
                         </div>
-                        {item.guard && (
-                          <div className="mt-1 font-mono text-[11px] text-amber-700 dark:text-amber-300">
-                            Guard: {item.guard}
-                          </div>
-                        )}
-                        {item.actions.length > 0 && (
-                          <div className="mt-1 font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
-                            Actions: {item.actions.join(', ')}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                      ))}
                     </div>
                   </div>
                 </div>
               )}
 
-              {/* TAB 3: STATIC TOPOLOGY HEALTH REPORT */}
+              {/* TAB 3: STATIC TOPOLOGY HEALTH REPORT (Fixed-Header Card) */}
               {effectiveDockTab === 'health' && health && (
-                <div className="flex min-h-0 flex-1 flex-col gap-2">
-                  <div className="flex shrink-0 flex-wrap items-center gap-3 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white/85 dark:border-slate-800 dark:bg-slate-900/70">
+                  <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-slate-200/80 bg-slate-100/75 px-3 py-1.5 font-mono text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-300">
                     <span>
                       {t.metricStates}: {health.metrics.totalStates}
                     </span>
@@ -4146,51 +4229,53 @@ function CanvasInner({
                     </span>
                   </div>
 
-                  {health.issues.length === 0 ? (
-                    <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      {t.healthAllGood}
-                    </div>
-                  ) : (
-                    <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
-                      {health.issues.map((issue, idx) => (
-                        <div
-                          key={`${issue.code}-${issue.stateId ?? idx}-${idx}`}
-                          onClick={() => issue.stateId && focusNode(issue.stateId)}
-                          className={`flex items-start gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
-                            issue.stateId
-                              ? 'cursor-pointer hover:brightness-95 dark:hover:brightness-110'
-                              : ''
-                          } ${
-                            issue.severity === 'error'
-                              ? 'border-rose-500/30 bg-rose-500/8 text-rose-800 dark:text-rose-200'
-                              : issue.severity === 'warning'
-                                ? 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200'
-                                : 'border-sky-500/30 bg-sky-500/8 text-sky-800 dark:text-sky-200'
-                          }`}
-                        >
-                          {issue.severity === 'error' ? (
-                            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
-                          ) : issue.severity === 'warning' ? (
-                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-                          ) : (
-                            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500" />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="font-medium">
-                              {issue.stateId && (
-                                <span className="mr-1.5 rounded bg-black/10 px-1 py-0.5 font-mono text-[10px] dark:bg-white/10">
-                                  {issue.stateId}
-                                </span>
-                              )}
-                              {issue.message}
+                  <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+                    {health.issues.length === 0 ? (
+                      <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        {t.healthAllGood}
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {health.issues.map((issue, idx) => (
+                          <div
+                            key={`${issue.code}-${issue.stateId ?? idx}-${idx}`}
+                            onClick={() => issue.stateId && focusNode(issue.stateId)}
+                            className={`flex items-start gap-2 rounded-lg border px-3 py-1.5 text-xs transition ${
+                              issue.stateId
+                                ? 'cursor-pointer hover:brightness-95 dark:hover:brightness-110'
+                                : ''
+                            } ${
+                              issue.severity === 'error'
+                                ? 'border-rose-500/30 bg-rose-500/8 text-rose-800 dark:text-rose-200'
+                                : issue.severity === 'warning'
+                                  ? 'border-amber-500/30 bg-amber-500/8 text-amber-800 dark:text-amber-200'
+                                  : 'border-sky-500/30 bg-sky-500/8 text-sky-800 dark:text-sky-200'
+                            }`}
+                          >
+                            {issue.severity === 'error' ? (
+                              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
+                            ) : issue.severity === 'warning' ? (
+                              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+                            ) : (
+                              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500" />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="font-medium">
+                                {issue.stateId && (
+                                  <span className="mr-1.5 rounded bg-black/10 px-1 py-0.5 font-mono text-[10px] dark:bg-white/10">
+                                    {issue.stateId}
+                                  </span>
+                                )}
+                                {issue.message}
+                              </div>
+                              <div className="mt-0.5 text-[11px] opacity-80">{issue.suggestion}</div>
                             </div>
-                            <div className="mt-0.5 text-[11px] opacity-80">{issue.suggestion}</div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
