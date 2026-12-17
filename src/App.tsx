@@ -286,13 +286,13 @@ export function App() {
 
   useEffect(() => {
     if (!draftMachine) return;
-    if (sandboxRef.current) {
+    if (sandboxRef.current && (rightTab === 'simulate' || sandboxRef.current.logs.length > 0)) {
       sandboxRef.current.syncMachineConfig(draftMachine);
       syncSandboxUI(sandboxRef.current);
     } else {
-      rebuildSandbox(draftMachine);
+      rebuildSandbox(draftMachine, sandboxRef.current?.getGuardValues());
     }
-  }, [draftMachine, rebuildSandbox, syncSandboxUI]);
+  }, [draftMachine, rightTab, rebuildSandbox, syncSandboxUI]);
 
   useEffect(() => {
     return () => {
@@ -504,18 +504,11 @@ export function App() {
   }, [showToast, t]);
 
   const handleNavBack = useCallback(async () => {
-    // 1. In Simulate Mode, step back in simulation timeline first
-    if (rightTab === 'simulate' && sandboxRef.current?.canStepBack) {
-      if (sandboxRef.current.stepBack()) {
-        syncSandboxUI(sandboxRef.current);
-        return;
-      }
-    }
-    // 2. Step back through intra-canvas selected state/region history
+    // 1. Step back through intra-canvas selected state/region history
     if (canvasNavRef.current?.back()) {
       return;
     }
-    // 3. Step back to previous idea document
+    // 2. Step back to previous idea document
     if (navBack.length === 0) return;
     const prevId = navBack[navBack.length - 1]!;
     const currId = activeIdRef.current;
@@ -528,21 +521,14 @@ export function App() {
     } catch {
       // Skip if previously visited idea was deleted
     }
-  }, [rightTab, syncSandboxUI, navBack, loadIdeaById]);
+  }, [navBack, loadIdeaById]);
 
   const handleNavForward = useCallback(async () => {
-    // 1. In Simulate Mode, step forward in simulation timeline first
-    if (rightTab === 'simulate' && sandboxRef.current?.canStepForward) {
-      if (sandboxRef.current.stepForward()) {
-        syncSandboxUI(sandboxRef.current);
-        return;
-      }
-    }
-    // 2. Step forward through intra-canvas selected state/region history
+    // 1. Step forward through intra-canvas selected state/region history
     if (canvasNavRef.current?.forward()) {
       return;
     }
-    // 3. Step forward to next idea document
+    // 2. Step forward to next idea document
     if (navForward.length === 0) return;
     const nextId = navForward[0]!;
     const currId = activeIdRef.current;
@@ -555,7 +541,7 @@ export function App() {
     } catch {
       // Skip if target idea was deleted
     }
-  }, [rightTab, syncSandboxUI, navForward, loadIdeaById]);
+  }, [navForward, loadIdeaById]);
 
   const handleSimStepBack = useCallback(() => {
     const sb = sandboxRef.current;
@@ -599,14 +585,20 @@ export function App() {
   }, [activeDoc, draftMachine, draftTitle, draftRawIdea, showToast, t]);
 
   // Capture-phase global keyboard shortcuts:
-  // Cmd/Ctrl+S Save | Cmd/Ctrl+Z Undo (incl. deleted ideas) | Cmd/Ctrl+Shift+Z / Ctrl+Y Redo
-  // Alt+Left / Cmd+[ Back | Alt+Right / Cmd+] Forward | Cmd/Ctrl+Shift+M Design/Simulate
+  // - Canvas/Document Edit Undo & Redo (nodes, edges, regions, deletions, drags, JSON, etc.):
+  //   Cmd/Ctrl+Z (Undo) | Cmd/Ctrl+Shift+Z / Ctrl+Y (Redo)
+  //   Alt+Left / Cmd+[ (Edit Undo if edit history exists, else Idea/Node Back)
+  //   Alt+Right / Cmd+] (Edit Redo if edit history exists, else Idea/Node Forward)
+  // - Dedicated Simulation Timeline Stepping (NEVER collides with edit Undo/Redo!):
+  //   Shift+Left / Shift+[ (Sim Step Back) | Shift+Right / Shift+] (Sim Step Forward)
+  // - Cmd/Ctrl+S Save | Cmd/Ctrl+Shift+M Design/Simulate | Cmd/Ctrl+B Left | Cmd/Ctrl+J Right
   useEffect(() => {
     const isEditableTarget = (target: EventTarget | null): boolean => {
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
       if (target.isContentEditable) return true;
+      if (target.closest('.monaco-editor')) return true;
       return false;
     };
 
@@ -614,17 +606,43 @@ export function App() {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
 
-      // Back / Forward navigation between ideas
-      if ((e.altKey && e.key === 'ArrowLeft') || (mod && e.key === '[')) {
+      // Dedicated Simulation Step Back / Step Forward (Shift+ArrowLeft / Shift+ArrowRight)
+      if (
+        rightTab === 'simulate' &&
+        e.shiftKey &&
+        !mod &&
+        !e.altKey &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === '{' || e.key === '}')
+      ) {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
-        void handleNavBack();
+        if (e.key === 'ArrowLeft' || e.key === '{') {
+          handleSimStepBack();
+        } else {
+          handleSimStepForward();
+        }
         return;
       }
-      if ((e.altKey && e.key === 'ArrowRight') || (mod && e.key === ']')) {
+
+      // Edit Back / Forward (Alt+Left/Right or Cmd+[/]) — prioritizes canvas content Undo/Redo!
+      if ((e.altKey && !e.shiftKey && e.key === 'ArrowLeft') || (mod && !e.shiftKey && e.key === '[')) {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
-        void handleNavForward();
+        if (historyRef.current.past.length > 0 || deletedIdeasRef.current.length > 0) {
+          handleUndo();
+        } else {
+          void handleNavBack();
+        }
+        return;
+      }
+      if ((e.altKey && !e.shiftKey && e.key === 'ArrowRight') || (mod && !e.shiftKey && e.key === ']')) {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        if (historyRef.current.future.length > 0) {
+          handleRedo();
+        } else {
+          void handleNavForward();
+        }
         return;
       }
 
@@ -636,19 +654,11 @@ export function App() {
       } else if (key === 'z' && !e.shiftKey) {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
-        if (rightTab === 'simulate') {
-          handleSimStepBack();
-        } else {
-          handleUndo();
-        }
+        handleUndo();
       } else if ((key === 'z' && e.shiftKey) || key === 'y') {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
-        if (rightTab === 'simulate') {
-          handleSimStepForward();
-        } else {
-          handleRedo();
-        }
+        handleRedo();
       } else if (key === 'm' && e.shiftKey) {
         e.preventDefault();
         setRightTab((prev) => (prev === 'simulate' ? 'json' : 'simulate'));
@@ -826,14 +836,10 @@ export function App() {
   };
 
   const isSimulateMode = rightTab === 'simulate';
-  const canUnifiedBack =
-    (isSimulateMode && simCanStepBack) || canvasCanBack || navBack.length > 0;
-  const canUnifiedForward =
-    (isSimulateMode && simCanStepForward) || canvasCanForward || navForward.length > 0;
-  const canUndo = isSimulateMode
-    ? simCanStepBack
-    : history.past.length > 0 || deletedIdeas.length > 0;
-  const canRedo = isSimulateMode ? simCanStepForward : history.future.length > 0;
+  const canUnifiedBack = canvasCanBack || navBack.length > 0;
+  const canUnifiedForward = canvasCanForward || navForward.length > 0;
+  const canUndo = history.past.length > 0 || deletedIdeas.length > 0;
+  const canRedo = history.future.length > 0;
 
   const liveDiffCount = useMemo(() => {
     if (!baselineMachine || !draftMachine) return 0;
@@ -993,13 +999,13 @@ export function App() {
               </button>
             </div>
 
-            {/* Always-visible Undo / Redo controls */}
+            {/* Always-visible Canvas Edit Undo / Redo controls (nodes, edges, regions, deletions — never hijacked by simulation!) */}
             <div className="flex items-center gap-0.5 rounded-lg border border-slate-200/80 bg-slate-50/70 p-0.5 dark:border-slate-800 dark:bg-slate-900/70">
               <button
                 type="button"
                 disabled={!canUndo}
-                onClick={isSimulateMode ? handleSimStepBack : handleUndo}
-                title={isSimulateMode ? t.simStepBackTooltip : t.undoTooltip}
+                onClick={handleUndo}
+                title={t.undoTooltip}
                 className="rounded-md p-1.5 text-slate-600 transition hover:bg-white hover:text-slate-900 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <Undo2 className="h-3.5 w-3.5" />
@@ -1007,8 +1013,8 @@ export function App() {
               <button
                 type="button"
                 disabled={!canRedo}
-                onClick={isSimulateMode ? handleSimStepForward : handleRedo}
-                title={isSimulateMode ? t.simStepForwardTooltip : t.redoTooltip}
+                onClick={handleRedo}
+                title={t.redoTooltip}
                 className="rounded-md p-1.5 text-slate-600 transition hover:bg-white hover:text-slate-900 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <Redo2 className="h-3.5 w-3.5" />

@@ -98,20 +98,23 @@ const REGION_DOT_COLORS = [
   'bg-indigo-500',
 ];
 
-const DOCK_HEIGHT_STORAGE_KEY = 'logicforge:dock-height';
-const DEFAULT_DOCK_HEIGHT = 216;
-const MIN_DOCK_HEIGHT = 128;
+const DOCK_HEIGHT_STORAGE_KEY = 'logicforge:dock-height-v2';
+const DOCK_FULL_HEIGHT = 248;
+const MIN_DOCK_HEIGHT = 112;
+const HOVER_DIM_DELAY_MS = 240;
+const READABLE_OVERVIEW_MIN_ZOOM = 0.62;
+const MIN_KEEP_ZOOM = 0.55;
 
 function loadInitialDockHeight(): number {
   try {
     const raw = Number(localStorage.getItem(DOCK_HEIGHT_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw >= MIN_DOCK_HEIGHT && raw <= 680) {
+    if (Number.isFinite(raw) && raw >= MIN_DOCK_HEIGHT && raw <= DOCK_FULL_HEIGHT) {
       return Math.round(raw);
     }
   } catch {
     // Ignore storage read errors
   }
-  return DEFAULT_DOCK_HEIGHT;
+  return DOCK_FULL_HEIGHT;
 }
 
 function getNodeAbsPos(n: StudioNode): { x: number; y: number } {
@@ -264,14 +267,59 @@ function CanvasInner({
   const lastFollowedSimStateRef = useRef<string | null>(null);
   const prevSimLeafPathsRef = useRef<string[]>([]);
   const pendingStartFocusNodeRef = useRef<string | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeSimRegionPathRef = useRef<string | null>(activeSimRegionPath);
+  activeSimRegionPathRef.current = activeSimRegionPath;
+
+  const clearHoverFocusImmediate = useCallback(() => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    setHoveredStateId(null);
+    setHoveredEdgeId(null);
+  }, []);
+
+  const scheduleHoverState = useCallback((stateId: string) => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+    }
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoveredEdgeId(null);
+      setHoveredStateId(stateId);
+    }, HOVER_DIM_DELAY_MS);
+  }, []);
+
+  const scheduleHoverEdge = useCallback((edgeId: string) => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+    }
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      setHoveredStateId(null);
+      setHoveredEdgeId(edgeId);
+    }, HOVER_DIM_DELAY_MS);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) {
+        clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
 
   // Chrome DevTools-style draggable resize handle for the Bottom Dock
+  // Default height = exact full component height (zero outer scrollbar);
+  // Dragging down shrinks viewport and enables outer scrolling without squishing components;
+  // Dragging up is strictly capped at DOCK_FULL_HEIGHT (never taller than overall content!).
   const handleDockResizeMouseDown = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       e.preventDefault();
       const startY = e.clientY;
       const startHeight = dockHeight;
-      const maxHeight = Math.max(260, Math.round(window.innerHeight * 0.62));
+      const maxHeight = DOCK_FULL_HEIGHT;
       setIsResizingDock(true);
 
       const prevCursor = document.body.style.cursor;
@@ -305,9 +353,9 @@ function CanvasInner({
   );
 
   const handleDockResizeDoubleClick = useCallback(() => {
-    setDockHeight(DEFAULT_DOCK_HEIGHT);
+    setDockHeight(DOCK_FULL_HEIGHT);
     try {
-      localStorage.setItem(DOCK_HEIGHT_STORAGE_KEY, String(DEFAULT_DOCK_HEIGHT));
+      localStorage.setItem(DOCK_HEIGHT_STORAGE_KEY, String(DOCK_FULL_HEIGHT));
     } catch {
       // Ignore storage write errors
     }
@@ -381,6 +429,21 @@ function CanvasInner({
     [machine.type, stateIndex],
   );
 
+  // Resolve the enclosing parallel region path for any state or region container itself
+  const findRegionPathForState = useCallback(
+    (statePath: string | null): string | null => {
+      if (!statePath) return null;
+      let curr: string | null = statePath;
+      while (curr) {
+        const info = stateIndex.nodes.get(curr);
+        if (info?.isRegion) return info.path;
+        curr = info?.parent ?? null;
+      }
+      return null;
+    },
+    [stateIndex],
+  );
+
   const primarySimFocusPathRef = useRef(primarySimFocusPath);
   primarySimFocusPathRef.current = primarySimFocusPath;
   const simActiveLeafPathsRef = useRef(simActiveLeafPaths);
@@ -392,9 +455,8 @@ function CanvasInner({
   // from an upstream node to a downstream node NEVER leaves the newly centered canvas dimmed!
   useEffect(() => {
     setHoveredSimPreview(null);
-    setHoveredStateId(null);
-    setHoveredEdgeId(null);
-  }, [simActiveState, isSimulateMode]);
+    clearHoverFocusImmediate();
+  }, [simActiveState, isSimulateMode, clearHoverFocusImmediate]);
 
   // Sync rename input whenever editing node changes
   const editingNodeId = editTarget?.kind === 'node' ? editTarget.id : null;
@@ -596,8 +658,9 @@ function CanvasInner({
   );
 
   /**
-   * Smoothly pans `stateId` to horizontal center and upper 1/3 of the visible canvas pane
-   * while PRESERVING the user's exact current zoom ratio (no forced zoom jump!).
+   * Smoothly pans `stateId` to horizontal center and upper 1/3 of the visible canvas pane.
+   * - If current zoom is already readable (>= MIN_KEEP_ZOOM), PRESERVES exact zoom (zero zoom jump!).
+   * - If currently zoomed way out (e.g. after clicking "All Regions" overview), lifts to crisp readable zoom.
    */
   const panNodeToUpperThirdKeepingZoom = useCallback(
     (stateId: string, graphNodes?: StudioNode[], duration = 340) => {
@@ -619,7 +682,9 @@ function CanvasInner({
 
       const abs = getNodeAbsPos(target);
       const dims = getNodeDims(target);
-      const { zoom } = getViewport();
+      const { zoom: currentZoom } = getViewport();
+      const readableZoom = Math.min(1.0, Math.max(0.84, Math.min(w / 760, h / 460)));
+      const zoom = currentZoom >= MIN_KEEP_ZOOM ? currentZoom : readableZoom;
       const gx = abs.x + dims.width / 2;
       const gy = abs.y + dims.height / 2;
       const x = w * 0.5 - gx * zoom;
@@ -640,15 +705,11 @@ function CanvasInner({
       setDockCollapsed(false);
       setDockTab('simulate');
 
-      // If starting inside a parallel region, switch the bottom region tab to that region right away
-      let curr: string | null = stateId;
-      while (curr) {
-        const info = stateIndex.nodes.get(curr);
-        if (info?.isRegion) {
-          setActiveSimRegionPath(info.path);
-          break;
-        }
-        curr = info?.parent ?? null;
+      // If starting inside a parallel region, switch the bottom region selector to that region right away
+      const regionPath = findRegionPathForState(stateId);
+      if (regionPath) {
+        activeSimRegionPathRef.current = regionPath;
+        setActiveSimRegionPath(regionPath);
       }
 
       const targetNode = nodesRef.current.find((n) => n.id === stateId);
@@ -668,7 +729,7 @@ function CanvasInner({
     },
     [
       machine,
-      stateIndex,
+      findRegionPathForState,
       onSimStartFrom,
       onEnterSimulateMode,
       focusNodeUpperThird,
@@ -677,12 +738,9 @@ function CanvasInner({
   );
 
   /**
-   * Focuses the active simulation view:
-   * - For parallel states (`simActiveLeafPaths.length > 1`), ALWAYS fits ALL active regions
-   *   (the common parallel container if one exists, or the union bounding box of all active region nodes for root-parallel machines).
-   * - For single active states, centers that state at upper 1/3.
+   * Explicitly zooms out to show ALL active parallel regions side-by-side (invoked by the "All Regions" button).
    */
-  const focusActiveSimulationView = useCallback(
+  const focusAllRegionsOverview = useCallback(
     (graphNodes?: StudioNode[], duration = 340) => {
       const list = graphNodes ?? nodesRef.current;
       const focusPath = primarySimFocusPathRef.current;
@@ -730,6 +788,97 @@ function CanvasInner({
       }
     },
     [focusNodeUpperThird, fitBounds],
+  );
+
+  /**
+   * Smart readable focus on entering / resetting simulation:
+   * - For single active states: focuses that node at crisp readable zoom (upper 1/3).
+   * - For parallel states (`activeLeaves.length > 1`):
+   *   - Checks if fitting all active regions stays legible (`fitZoom >= READABLE_OVERVIEW_MIN_ZOOM`).
+   *   - If YES (compact 2-region machine on wide canvas), fits the container comfortably.
+   *   - If NO (wide 3–5+ region machine where fitting would shrink to tiny unreadable smudges),
+   *     focuses the currently selected region's active leaf (or first active region's initial leaf)
+   *     at crisp readable zoom (~0.84–1.0x, upper 1/3) so the user immediately sees where they are!
+   */
+  const focusActiveSimulationView = useCallback(
+    (graphNodes?: StudioNode[], duration = 340) => {
+      const list = graphNodes ?? nodesRef.current;
+      const focusPath = primarySimFocusPathRef.current;
+      const activeLeaves = simActiveLeafPathsRef.current;
+      const activeSet = simActivePathsRef.current;
+
+      if (activeLeaves.length > 1) {
+        // Resolve the preferred leaf for the currently focused region (or first active leaf)
+        const preferredRegion =
+          activeSimRegionPathRef.current ??
+          findRegionPathForState(selectedStateIdRef.current);
+        const preferredLeaf =
+          (preferredRegion
+            ? activeLeaves.find(
+                (leaf) => leaf === preferredRegion || leaf.startsWith(`${preferredRegion}.`),
+              )
+            : null) ?? activeLeaves[0];
+
+        const container = canvasContainerRef.current;
+        const w = container?.clientWidth ?? 0;
+        const h = container?.clientHeight ?? 0;
+
+        let overviewWidth = 0;
+        let overviewHeight = 0;
+        if (focusPath) {
+          const targetContainer = list.find((n) => n.id === focusPath);
+          if (targetContainer && targetContainer.type === 'containerNode' && !targetContainer.data.isCollapsed) {
+            const dims = getNodeDims(targetContainer);
+            overviewWidth = dims.width;
+            overviewHeight = dims.height;
+          }
+        } else {
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const n of list) {
+            if (!activeSet.has(n.id)) continue;
+            const abs = getNodeAbsPos(n);
+            const dims = getNodeDims(n);
+            minX = Math.min(minX, abs.x);
+            minY = Math.min(minY, abs.y);
+            maxX = Math.max(maxX, abs.x + dims.width);
+            maxY = Math.max(maxY, abs.y + dims.height);
+          }
+          if (Number.isFinite(minX)) {
+            overviewWidth = maxX - minX + 56;
+            overviewHeight = maxY - minY + 56;
+          }
+        }
+
+        const fitZoom =
+          w > 0 && h > 0 && overviewWidth > 0 && overviewHeight > 0
+            ? Math.min((w - 56) / overviewWidth, (h - 64) / overviewHeight)
+            : 0;
+
+        if (fitZoom >= READABLE_OVERVIEW_MIN_ZOOM) {
+          focusAllRegionsOverview(list, duration);
+          return;
+        }
+
+        // Too wide to fit legibly: focus the active region's leaf at crisp readable zoom!
+        if (preferredLeaf) {
+          focusNodeUpperThird(preferredLeaf, list, duration);
+          return;
+        }
+      }
+
+      if (focusPath) {
+        focusNodeUpperThird(focusPath, list, duration);
+        return;
+      }
+
+      if (activeLeaves[0]) {
+        focusNodeUpperThird(activeLeaves[0], list, duration);
+      }
+    },
+    [findRegionPathForState, focusAllRegionsOverview, focusNodeUpperThird],
   );
 
   const runLayout = useCallback(
@@ -805,9 +954,12 @@ function CanvasInner({
       setCollapsedContainers(new Set());
       setNavHistoryBack([]);
       setNavHistoryForward([]);
+      activeSimRegionPathRef.current = null;
+      setActiveSimRegionPath(null);
+      clearHoverFocusImmediate();
     }
     void runLayout(layoutDirection, false, false);
-  }, [runLayout, layoutDirection, machine.id]);
+  }, [runLayout, layoutDirection, machine.id, clearHoverFocusImmediate]);
 
   // Manage mode boundary & viewport preservation cleanly when toggling Design <-> Simulate Mode
   useEffect(() => {
@@ -823,7 +975,12 @@ function CanvasInner({
       if (selectedStateId && getStateByPath(machine, selectedStateId)) {
         const startsInParallel = isPathInsideParallel(selectedStateId);
         if (startsInParallel) {
-          // Parallel statechart: ALWAYS fit all active regions so the user never sees only the one clicked node
+          const regionPath = findRegionPathForState(selectedStateId);
+          if (regionPath) {
+            activeSimRegionPathRef.current = regionPath;
+            setActiveSimRegionPath(regionPath);
+          }
+          // Parallel statechart: smoothly focus at readable zoom on the selected region's active node (or overview if compact)
           skipCameraForStateRef.current = null;
           lastFollowedSimStateRef.current = null;
         } else {
@@ -892,15 +1049,11 @@ function CanvasInner({
       const newlyEnteredLeaves = simActiveLeafPaths.filter((p) => !prevSet.has(p));
       if (newlyEnteredLeaves.length > 0) {
         const targetLeaf = newlyEnteredLeaves[0]!;
-        // Auto-sync the Bottom Dock region tab to the region that just transitioned
-        let curr: string | null = targetLeaf;
-        while (curr) {
-          const info = stateIndex.nodes.get(curr);
-          if (info?.isRegion) {
-            setActiveSimRegionPath(info.path);
-            break;
-          }
-          curr = info?.parent ?? null;
+        // Auto-sync the Bottom Dock region selector to the region that just transitioned
+        const steppedRegion = findRegionPathForState(targetLeaf);
+        if (steppedRegion) {
+          activeSimRegionPathRef.current = steppedRegion;
+          setActiveSimRegionPath(steppedRegion);
         }
         const timer = setTimeout(() => {
           panNodeToUpperThirdKeepingZoom(targetLeaf, nodesRef.current, 340);
@@ -939,7 +1092,7 @@ function CanvasInner({
     primarySimFocusPath,
     simActiveLeafPaths,
     simActivePaths,
-    stateIndex,
+    findRegionPathForState,
     hasLayoutNodes,
     focusActiveSimulationView,
     panNodeToUpperThirdKeepingZoom,
@@ -1234,46 +1387,119 @@ function CanvasInner({
     onChangeMachine(next);
   };
 
+  const deleteStateByPath = useCallback(
+    (targetPath: string) => {
+      const next = structuredClone(machine);
+      const parentEntry = getParentEntryByPath(next, targetPath);
+      if (!parentEntry) return;
+      delete parentEntry.parentStates[parentEntry.key];
+
+      if (parentEntry.parentNode) {
+        if (parentEntry.parentNode.initial === parentEntry.key) {
+          parentEntry.parentNode.initial = Object.keys(parentEntry.parentStates)[0] ?? '';
+        }
+      } else if (next.initial === parentEntry.key) {
+        next.initial = Object.keys(next.states)[0] ?? '';
+      }
+
+      const matchesDeleted = (target?: string) => {
+        if (!target) return false;
+        const clean = target.startsWith('.') ? target.slice(1) : target;
+        return (
+          clean === targetPath ||
+          clean.startsWith(`${targetPath}.`) ||
+          clean === parentEntry.key
+        );
+      };
+
+      // Clean dangling transitions (on / after / onDone) referencing deleted state or any descendant inside a deleted region/container
+      const cleanTree = (statesMap: Record<string, StateNodeConfig> | undefined) => {
+        if (!statesMap) return;
+        for (const node of Object.values(statesMap)) {
+          if (node.on) {
+            for (const [ev, def] of Object.entries(node.on)) {
+              const remaining = normalizeTransitionList(def).filter(
+                (tr) => !matchesDeleted(tr.target),
+              );
+              if (remaining.length === 0) delete node.on[ev];
+              else if (remaining.length === 1) node.on[ev] = remaining[0]!;
+              else node.on[ev] = remaining;
+            }
+          }
+          if (node.after) {
+            for (const [delay, def] of Object.entries(node.after)) {
+              const remaining = normalizeTransitionList(def).filter(
+                (tr) => !matchesDeleted(tr.target),
+              );
+              if (remaining.length === 0) delete node.after[delay];
+              else if (remaining.length === 1) node.after[delay] = remaining[0]!;
+              else node.after[delay] = remaining;
+            }
+          }
+          if (node.onDone) {
+            const remaining = normalizeTransitionList(node.onDone).filter(
+              (tr) => !matchesDeleted(tr.target),
+            );
+            if (remaining.length === 0) delete node.onDone;
+            else if (remaining.length === 1) node.onDone = remaining[0]!;
+            else node.onDone = remaining;
+          }
+          if (node.states) cleanTree(node.states);
+        }
+      };
+      cleanTree(next.states);
+
+      onChangeMachine(next);
+      setEditTarget(null);
+      if (
+        selectedStateIdRef.current === targetPath ||
+        selectedStateIdRef.current?.startsWith(`${targetPath}.`)
+      ) {
+        setSelectedStateId(null);
+      }
+    },
+    [machine, onChangeMachine],
+  );
+
   const deleteEditingState = () => {
     if (!editingNodeId) return;
-    const next = structuredClone(machine);
-    const parentEntry = getParentEntryByPath(next, editingNodeId);
-    if (!parentEntry) return;
-    delete parentEntry.parentStates[parentEntry.key];
-
-    if (parentEntry.parentNode) {
-      if (parentEntry.parentNode.initial === parentEntry.key) {
-        parentEntry.parentNode.initial = Object.keys(parentEntry.parentStates)[0] ?? '';
-      }
-    } else if (next.initial === parentEntry.key) {
-      next.initial = Object.keys(next.states)[0] ?? '';
-    }
-
-    // Clean dangling transitions referencing deleted state
-    const cleanTree = (statesMap: Record<string, StateNodeConfig> | undefined) => {
-      if (!statesMap) return;
-      for (const node of Object.values(statesMap)) {
-        if (node.on) {
-          for (const [ev, def] of Object.entries(node.on)) {
-            const remaining = normalizeTransitionList(def).filter(
-              (tr) => tr.target !== editingNodeId && tr.target !== parentEntry.key,
-            );
-            if (remaining.length === 0) delete node.on[ev];
-            else if (remaining.length === 1) node.on[ev] = remaining[0]!;
-            else node.on[ev] = remaining;
-          }
-        }
-        if (node.states) cleanTree(node.states);
-      }
-    };
-    cleanTree(next.states);
-
-    onChangeMachine(next);
-    setEditTarget(null);
-    if (selectedStateId === editingNodeId) {
-      setSelectedStateId(null);
-    }
+    deleteStateByPath(editingNodeId);
   };
+
+  const deleteEdgeAllTransitions = useCallback(
+    (edge: StudioEdge) => {
+      if (!edge.data) return;
+      const next = structuredClone(machine);
+      const src = getStateByPath(next, edge.data.sourceState);
+      if (!src) return;
+
+      // Remove items in descending branchIndex order so array indices stay valid
+      const sortedItems = [...edge.data.items].sort((a, b) => b.branchIndex - a.branchIndex);
+      for (const item of sortedItems) {
+        if (item.kind === 'onDone') {
+          if (!src.onDone) continue;
+          const list = normalizeTransitionList(src.onDone);
+          list.splice(item.branchIndex, 1);
+          if (list.length === 0) delete src.onDone;
+          else if (list.length === 1) src.onDone = list[0]!;
+          else src.onDone = list;
+          continue;
+        }
+        const map = item.kind === 'after' ? src.after : src.on;
+        if (!map || !map[item.event]) continue;
+        const list = normalizeTransitionList(map[item.event]);
+        list.splice(item.branchIndex, 1);
+        if (list.length === 0) delete map[item.event];
+        else if (list.length === 1) map[item.event] = list[0]!;
+        else map[item.event] = list;
+      }
+
+      onChangeMachine(next);
+      setSelectedEdge(null);
+      setEditTarget(null);
+    },
+    [machine, onChangeMachine],
+  );
 
   const deleteTransitionItem = (sourceState: string, item: BundledTransitionItem) => {
     const next = structuredClone(machine);
@@ -1310,7 +1536,8 @@ function CanvasInner({
     setEditTarget(null);
   };
 
-  // Select a node while ALWAYS preserving the user's current Bottom Dock tab (only opens to `inspect` if dock was closed)
+  // Select a node while ALWAYS preserving the user's current Bottom Dock tab (only opens to `inspect` if dock was closed).
+  // Also auto-syncs the Parallel Region Dropdown whenever a region container or any child node inside a region is clicked!
   const selectNodePreservingTab = useCallback(
     (stateId: string, recordNavHistory = true) => {
       if (!getStateByPath(machine, stateId)) return;
@@ -1322,6 +1549,14 @@ function CanvasInner({
       setSelectedStateId(stateId);
       setSelectedEdge(null);
       setEditTarget(null);
+
+      // Auto-sync Bottom Dock Region selector when clicking a parallel region or any state inside it
+      const clickedRegion = findRegionPathForState(stateId);
+      if (clickedRegion) {
+        activeSimRegionPathRef.current = clickedRegion;
+        setActiveSimRegionPath(clickedRegion);
+      }
+
       if (!isSimulateMode && !dockOpen) {
         setDockOpen(true);
         setDockCollapsed(false);
@@ -1330,7 +1565,7 @@ function CanvasInner({
         setDockCollapsed(false);
       }
     },
-    [machine, isSimulateMode, dockOpen],
+    [machine, findRegionPathForState, isSimulateMode, dockOpen],
   );
 
   const focusNode = useCallback(
@@ -1499,6 +1734,39 @@ function CanvasInner({
     if (editTarget?.kind !== 'edge') return null;
     return edges.find((e) => e.id === editTarget.id) ?? null;
   }, [edges, editTarget]);
+
+  // Design-Mode keyboard deletion (Delete / Backspace) for selected state, region, or edge:
+  // Always goes through `onChangeMachine` so it is 100% Undoable / Redoable!
+  useEffect(() => {
+    if (isSimulateMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target;
+      if (target instanceof HTMLElement) {
+        const tag = target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (target.isContentEditable) return;
+        if (target.closest('.monaco-editor')) return;
+      }
+      if (selectedStateId && getStateByPath(machine, selectedStateId)) {
+        e.preventDefault();
+        deleteStateByPath(selectedStateId);
+      } else if (liveSelectedEdge) {
+        e.preventDefault();
+        deleteEdgeAllTransitions(liveSelectedEdge);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    isSimulateMode,
+    machine,
+    selectedStateId,
+    liveSelectedEdge,
+    deleteStateByPath,
+    deleteEdgeAllTransitions,
+  ]);
 
   const issueCounts = useMemo(() => {
     const list = health?.issues ?? [];
@@ -1727,7 +1995,7 @@ function CanvasInner({
   const renderNodeAiSection = (stateId: string, node: StateNodeConfig) => {
     const questions = node.meta?.aiQuestions ?? [];
     return (
-      <div className="mt-3 border-t border-slate-200/80 pt-2.5 dark:border-slate-800/80">
+      <div className="mt-2 shrink-0 border-t border-slate-200/80 pt-2 dark:border-slate-800/80">
         {/* Compact Horizontal AI Collaboration Bar: Target Node Badge + AI Prompt Note + Ask AI (MCP) */}
         <div className="flex flex-col gap-2 md:flex-row md:items-center">
           <div className="flex shrink-0 items-center gap-1.5">
@@ -1778,9 +2046,9 @@ function CanvasInner({
           </div>
         </div>
 
-        {/* Q&A Thread (only rendered when questions exist for this node) */}
+        {/* Q&A Thread (only rendered when questions exist; scrolls internally so overall dock height stays fixed!) */}
         {questions.length > 0 && (
-          <div className="mt-2 space-y-1.5">
+          <div className="mt-1.5 max-h-[56px] space-y-1.5 overflow-y-auto pr-0.5">
             {questions.map((q) => (
               <div
                 key={q.id}
@@ -2421,19 +2689,27 @@ function CanvasInner({
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           nodesDraggable={!isSimulateMode && !isHierarchicalMachine}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
+          deleteKeyCode={null}
+          onNodesChange={(changes) => {
+            const safe = changes.filter((c) => c.type !== 'remove');
+            if (safe.length > 0) onNodesChange(safe);
+          }}
+          onEdgesChange={(changes) => {
+            const safe = changes.filter((c) => c.type !== 'remove');
+            if (safe.length > 0) onEdgesChange(safe);
+          }}
           onNodeDragStop={handleNodeDragStop}
           onConnect={handleConnect}
           onNodeMouseEnter={(_e, node) => {
-            // Never dim all edges when hovering over a parallel/compound/region container background!
+            // Never dim all edges when hovering over a parallel/compound/region container background,
+            // and wait briefly (HOVER_DIM_DELAY_MS) before dimming so passing the mouse over nodes never flickers!
             if (node.type !== 'containerNode') {
-              setHoveredStateId(node.id);
+              scheduleHoverState(node.id);
             }
           }}
-          onNodeMouseLeave={() => setHoveredStateId(null)}
-          onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
-          onEdgeMouseLeave={() => setHoveredEdgeId(null)}
+          onNodeMouseLeave={() => clearHoverFocusImmediate()}
+          onEdgeMouseEnter={(_e, edge) => scheduleHoverEdge(edge.id)}
+          onEdgeMouseLeave={() => clearHoverFocusImmediate()}
           onNodeClick={(_e, node) => {
             selectNodePreservingTab(node.id);
           }}
@@ -2929,7 +3205,11 @@ function CanvasInner({
                 <>
                   <button
                     type="button"
-                    onClick={() => focusActiveSimulationView(nodes, 340)}
+                    onClick={() =>
+                      isMultiRegionActive
+                        ? focusAllRegionsOverview(nodes, 340)
+                        : focusActiveSimulationView(nodes, 340)
+                    }
                     title={isMultiRegionActive ? t.dockFocusAllRegionsBtn : t.dockFocusNodeBtn}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                   >
@@ -2981,8 +3261,7 @@ function CanvasInner({
                     onClick={() => {
                       setAutoPlaying(false);
                       setSelectedStateId(null);
-                      setHoveredStateId(null);
-                      setHoveredEdgeId(null);
+                      clearHoverFocusImmediate();
                       onSimStepBack();
                     }}
                     title={t.simStepBackTooltip}
@@ -2998,8 +3277,7 @@ function CanvasInner({
                     onClick={() => {
                       setAutoPlaying(false);
                       setSelectedStateId(null);
-                      setHoveredStateId(null);
-                      setHoveredEdgeId(null);
+                      clearHoverFocusImmediate();
                       onSimStepForward();
                     }}
                     title={t.simStepForwardTooltip}
@@ -3014,8 +3292,7 @@ function CanvasInner({
                     onClick={() => {
                       setAutoPlaying(false);
                       setSelectedStateId(null);
-                      setHoveredStateId(null);
-                      setHoveredEdgeId(null);
+                      clearHoverFocusImmediate();
                       skipCameraForStateRef.current = null;
                       lastFollowedSimStateRef.current = null;
                       onSimReset();
@@ -3108,95 +3385,133 @@ function CanvasInner({
             </div>
           </div>
 
-          {/* Unified Dock Body (Fixed user-resizable height, Chrome DevTools style!) */}
+          {/* Unified Dock Body: Default = exact full height (zero outer scrollbar); dragging shorter enables outer scroll; inner components have fixed slots with internal scrollbars */}
           {!dockCollapsed && (
             <div
+              data-testid="bottom-dock-viewport"
               style={{ height: dockHeight }}
-              className="overflow-y-auto px-4 py-2.5"
+              className={dockHeight < DOCK_FULL_HEIGHT ? 'overflow-y-auto' : 'overflow-y-hidden'}
             >
+              <div
+                data-testid="bottom-dock-inner"
+                style={{ height: DOCK_FULL_HEIGHT }}
+                className="flex flex-col px-4 py-2.5"
+              >
+                <div className="flex min-h-0 flex-1 flex-col">
               {/* TAB 1: SIMULATION CONTROL & FULL STATE DESCRIPTION */}
               {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
                 isMultiRegionActive && !simDone && activeSimLane ? (
-                  /* PARALLEL MULTI-REGION TABBED CONSOLE (Fixed-height, zero duplication, scales cleanly to 5-10+ regions!) */
-                  <div className="space-y-2.5">
-                    {/* Row 1: Horizontal Region Tabs + Compact onDone Join Progress (single line, zero repetition!) */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 pb-2 dark:border-slate-800/80">
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                        {parallelSimView.lanes.map((lane) => {
-                          const isSelectedTab = lane.regionPath === activeSimLane.regionPath;
-                          const dotCls =
-                            REGION_DOT_COLORS[lane.accentIndex % REGION_DOT_COLORS.length]!;
-                          const isAtInit =
-                            !lane.isFinal && lane.regionNode?.initial === lane.leafName;
-                          return (
-                            <button
-                              key={lane.regionPath}
-                              type="button"
-                              onClick={() => {
-                                setActiveSimRegionPath(lane.regionPath);
-                                panNodeToUpperThirdKeepingZoom(lane.leafPath, nodesRef.current, 320);
-                              }}
-                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11.5px] transition ${
-                                isSelectedTab
-                                  ? lane.isFinal
-                                    ? 'border-emerald-500/60 bg-emerald-500/15 font-bold text-emerald-800 shadow-xs dark:text-emerald-200'
-                                    : 'border-cyan-500/60 bg-cyan-500/12 font-bold text-slate-900 shadow-xs dark:bg-cyan-950/50 dark:text-white'
-                                  : lane.isFinal
-                                    ? 'border-emerald-500/30 bg-emerald-500/[0.06] text-emerald-700 hover:border-emerald-500/50 dark:text-emerald-300'
-                                    : 'border-slate-200 bg-slate-50/80 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:border-slate-700'
-                              }`}
+                  /* PARALLEL MULTI-REGION CONSOLE (Fixed component heights, internal scrollbars, single-line region dropdown!) */
+                  <div className="flex min-h-0 flex-1 flex-col gap-2">
+                    {/* Row 1: Single-Line Region Dropdown Selector (never wraps, auto-syncs with canvas selection!) + Compact Join Progress */}
+                    {(() => {
+                      const activeDotCls =
+                        REGION_DOT_COLORS[activeSimLane.accentIndex % REGION_DOT_COLORS.length]!;
+                      const activeLaneIdx = Math.max(
+                        0,
+                        parallelSimView.lanes.findIndex(
+                          (l) => l.regionPath === activeSimLane.regionPath,
+                        ),
+                      );
+                      return (
+                        <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2.5 border-b border-slate-200/80 pb-2 dark:border-slate-800/80">
+                          <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <span
+                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${activeDotCls}`}
+                              aria-hidden="true"
+                            />
+                            <label
+                              htmlFor="sim-region-select"
+                              className="hidden shrink-0 whitespace-nowrap text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:inline"
                             >
-                              <span className={`h-2 w-2 shrink-0 rounded-full ${dotCls}`} />
-                              <span>{lane.regionName}</span>
-                              <span className="opacity-45">·</span>
-                              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold">
-                                {lane.isFinal ? (
-                                  <CheckCircle2 className="h-3 w-3 text-emerald-500" />
-                                ) : isAtInit ? (
-                                  <Play className="h-2.5 w-2.5 fill-current text-cyan-500" />
-                                ) : null}
-                                {lane.leafName}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
+                              {t.simRegionSelectLabel}
+                            </label>
+                            <div className="relative flex min-w-0 max-w-[340px] flex-1 items-center">
+                              <select
+                                id="sim-region-select"
+                                data-testid="sim-region-select"
+                                aria-label={t.simRegionSelectLabel}
+                                value={activeSimLane.regionPath}
+                                onChange={(e) => {
+                                  const nextRegionPath = e.target.value;
+                                  activeSimRegionPathRef.current = nextRegionPath;
+                                  setActiveSimRegionPath(nextRegionPath);
+                                  const chosenLane = parallelSimView.lanes.find(
+                                    (l) => l.regionPath === nextRegionPath,
+                                  );
+                                  if (chosenLane) {
+                                    panNodeToUpperThirdKeepingZoom(
+                                      chosenLane.leafPath,
+                                      nodesRef.current,
+                                      320,
+                                    );
+                                  }
+                                }}
+                                className={`w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg border py-1 pl-2.5 pr-7 font-mono text-[11.5px] font-semibold outline-none transition ${
+                                  activeSimLane.isFinal
+                                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-800 focus:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-200'
+                                    : 'border-cyan-500/45 bg-cyan-500/[0.08] text-slate-900 focus:border-cyan-500 dark:bg-cyan-950/45 dark:text-white'
+                                }`}
+                              >
+                                {parallelSimView.lanes.map((lane) => {
+                                  const isAtInit =
+                                    !lane.isFinal && lane.regionNode?.initial === lane.leafName;
+                                  const prefix = lane.isFinal ? '✓ ' : isAtInit ? '▶ ' : '● ';
+                                  return (
+                                    <option
+                                      key={lane.regionPath}
+                                      value={lane.regionPath}
+                                      className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                                    >
+                                      {`${prefix}${lane.regionName} · ${lane.leafName}`}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                              <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
+                            </div>
+                            <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                              {activeLaneIdx + 1}/{parallelSimView.lanes.length}
+                            </span>
+                          </div>
 
-                      {/* Compact Join Progress & Step Pill */}
-                      <div
-                        title={
-                          simLogs.length === 0
-                            ? t.simParallelStartHint(parallelSimView.lanes.length)
-                            : t.simJoinProgress(
-                                parallelSimView.doneRegionPaths.size,
-                                parallelSimView.lanes.length,
-                                parallelSimView.onDoneTarget,
-                              )
-                        }
-                        className="flex shrink-0 items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400"
-                      >
-                        <div className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800 sm:block">
+                          {/* Compact Join Progress & Step Pill */}
                           <div
-                            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                            style={{
-                              width: `${Math.round(
-                                (parallelSimView.doneRegionPaths.size /
-                                  Math.max(1, parallelSimView.lanes.length)) *
-                                  100,
-                              )}%`,
-                            }}
-                          />
+                            title={
+                              simLogs.length === 0
+                                ? t.simParallelStartHint(parallelSimView.lanes.length)
+                                : t.simJoinProgress(
+                                    parallelSimView.doneRegionPaths.size,
+                                    parallelSimView.lanes.length,
+                                    parallelSimView.onDoneTarget,
+                                  )
+                            }
+                            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-[11px] text-slate-500 dark:text-slate-400"
+                          >
+                            <div className="hidden h-1.5 w-14 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800 sm:block">
+                              <div
+                                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                                style={{
+                                  width: `${Math.round(
+                                    (parallelSimView.doneRegionPaths.size /
+                                      Math.max(1, parallelSimView.lanes.length)) *
+                                      100,
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                            {parallelSimView.onDoneTarget && (
+                              <span className="hidden font-mono text-[10.5px] text-violet-600 dark:text-violet-300 md:inline">
+                                onDone → {parallelSimView.onDoneTarget}
+                              </span>
+                            )}
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                              {t.dockStepCount(simLogs.length)}
+                            </span>
+                          </div>
                         </div>
-                        {parallelSimView.onDoneTarget && (
-                          <span className="hidden font-mono text-[10.5px] text-violet-600 dark:text-violet-300 md:inline">
-                            onDone → {parallelSimView.onDoneTarget}
-                          </span>
-                        )}
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                          {t.dockStepCount(simLogs.length)}
-                        </span>
-                      </div>
-                    </div>
+                      );
+                    })()}
 
                     {/* Row 2: Active Region 2-Column Stage (Full Description Left + Scoped Next-Step Actions Right) */}
                     {(() => {
@@ -3209,10 +3524,10 @@ function CanvasInner({
                       );
 
                       return (
-                        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-                          {/* Left: Active Region's Current State + Full Description */}
-                          <div className="flex flex-col gap-1.5 lg:col-span-5">
-                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
+                          {/* Left: Active Region's Current State + Scrollable Full Description */}
+                          <div className="flex min-h-0 flex-col gap-1.5 lg:col-span-5">
+                            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                                   {lane.isFinal ? (
@@ -3247,13 +3562,13 @@ function CanvasInner({
                               </button>
                             </div>
 
-                            <div className="rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
+                            <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200/90 bg-slate-50/90 px-2.5 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
                               {lane.leafNode?.description || t.dockNoDesc}
                             </div>
                           </div>
 
-                          {/* Right: Scoped Next-Step Actions for Active Region + Global Events + Inline Guards */}
-                          <div className="flex flex-col justify-between gap-2 border-t border-slate-200/80 pt-2.5 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
+                          {/* Right: Scoped Next-Step Actions (internally scrollable) + Global Events + Inline Guards */}
+                          <div className="flex min-h-0 flex-col justify-between gap-1.5 border-t border-slate-200/80 pt-2 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
                             {lane.isFinal ? (
                               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300">
                                 <span className="inline-flex items-center gap-1.5">
@@ -3264,6 +3579,7 @@ function CanvasInner({
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      activeSimRegionPathRef.current = nextUnfinished.regionPath;
                                       setActiveSimRegionPath(nextUnfinished.regionPath);
                                       panNodeToUpperThirdKeepingZoom(
                                         nextUnfinished.leafPath,
@@ -3283,8 +3599,9 @@ function CanvasInner({
                                 {t.simNoEventsIdle}
                               </div>
                             ) : (
-                              <div className="flex flex-wrap gap-2">
-                                {lane.events.map((ev) => {
+                              <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                                <div className="flex flex-wrap gap-2">
+                                  {lane.events.map((ev) => {
                                   const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
                                   const firstBranch = ev.targets[0];
                                   const blocked = !activeBranch;
@@ -3337,12 +3654,13 @@ function CanvasInner({
                                     </button>
                                   );
                                 })}
+                                </div>
                               </div>
                             )}
 
                             {/* Container-Level Global Events (if declared directly on the parallel container) */}
                             {parallelSimView.globalEvents.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
+                              <div className="flex max-h-[38px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
                                 <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
                                   {t.simContainerGlobalEvents}
                                 </span>
@@ -3389,7 +3707,7 @@ function CanvasInner({
 
                             {/* Inline Guard Switches */}
                             {activeSimGuardNames.length > 0 && (
-                              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
+                              <div className="flex max-h-[38px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
                                 <span className="inline-flex items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
                                   <Shield className="h-3 w-3 text-amber-500" />
                                   {t.dockSimGuardsInline}
@@ -3420,11 +3738,10 @@ function CanvasInner({
                     })()}
                   </div>
                 ) : (
-                <div>
-                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                    {/* Left: Current State Identity + onDone Banner + Full Description + Trail */}
-                    <div className="flex flex-col gap-2 lg:col-span-5">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
+                    {/* Left: Current State Identity + onDone Banner + Scrollable Description + Trail */}
+                    <div className="flex min-h-0 flex-col gap-1.5 lg:col-span-5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                           <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                           <span className="break-all">
@@ -3452,7 +3769,7 @@ function CanvasInner({
 
                       {/* onDone Join Fired Banner */}
                       {simLastOnDone && (
-                        <div className="flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/12 px-2.5 py-1.5 text-[11.5px] font-semibold text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/45 dark:text-violet-200">
+                        <div className="flex shrink-0 items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/12 px-2.5 py-1 text-[11.5px] font-semibold text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/45 dark:text-violet-200">
                           <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
                           <span>
                             {t.simOnDoneBanner(
@@ -3463,13 +3780,13 @@ function CanvasInner({
                         </div>
                       )}
 
-                      {/* Full, Untruncated Business Description */}
-                      <div className="rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
+                      {/* Full Business Description (internally scrollable on overflow) */}
+                      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
                         {activeSimNodeDesc || t.dockNoDesc}
                       </div>
 
                       {/* Clickable Breadcrumb Trail */}
-                      <div className="flex flex-wrap items-center gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                      <div className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap text-[10.5px] text-slate-500 dark:text-slate-400">
                         <span className="mr-0.5 font-medium">{t.simTrailLabel}</span>
                         {simTrail.map((st, idx) => (
                           <span key={`${st}-${idx}`} className="inline-flex items-center gap-1">
@@ -3490,8 +3807,8 @@ function CanvasInner({
                       </div>
                     </div>
 
-                    {/* Right: Actionable Event Buttons + Inline Contextual Guards */}
-                    <div className="flex flex-col justify-between gap-2.5 border-t border-slate-200/80 pt-3 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
+                    {/* Right: Actionable Event Buttons (internally scrollable) + Inline Contextual Guards */}
+                    <div className="flex min-h-0 flex-col justify-between gap-2 border-t border-slate-200/80 pt-2 lg:col-span-7 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
                     {simDone ? (
                       <div className="flex h-full flex-col justify-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-4 py-3 text-emerald-700 dark:bg-emerald-950/35 dark:text-emerald-300">
                         <div className="flex items-center gap-2 text-xs font-semibold">
@@ -3503,8 +3820,8 @@ function CanvasInner({
                         </p>
                       </div>
                     ) : (
-                      <div className="space-y-2.5">
-                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <div className="flex min-h-0 flex-1 flex-col gap-2">
+                        <div className="shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                           {t.simNextEventsHint}
                         </div>
 
@@ -3513,8 +3830,9 @@ function CanvasInner({
                             {t.simNoEventsIdle}
                           </div>
                         ) : (
-                          <div className="flex flex-wrap gap-2">
-                            {simEvents.map((ev) => {
+                          <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                            <div className="flex flex-wrap gap-2">
+                              {simEvents.map((ev) => {
                               const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
                               const firstBranch = ev.targets[0];
                               const blocked = !activeBranch;
@@ -3550,8 +3868,7 @@ function CanvasInner({
                                     setAutoPlaying(false);
                                     setHoveredSimPreview(null);
                                     setSelectedStateId(null);
-                                    setHoveredStateId(null);
-                                    setHoveredEdgeId(null);
+                                    clearHoverFocusImmediate();
                                     onSimSendEvent(
                                       rawTrigger,
                                       ev.regionLabel ? `[${ev.regionLabel}] ${display}` : display,
@@ -3575,12 +3892,13 @@ function CanvasInner({
                                 </button>
                               );
                             })}
+                            </div>
                           </div>
                         )}
 
                         {/* Inline Guard Switches for Current State */}
                         {activeSimGuardNames.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+                          <div className="flex max-h-[38px] shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-t border-slate-200/70 pt-1.5 dark:border-slate-800/80">
                             <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                               <Shield className="h-3 w-3 text-amber-500" />
                               {t.dockSimGuardsInline}
@@ -3609,17 +3927,15 @@ function CanvasInner({
                     )}
                   </div>
                 </div>
-              </div>
                 )
               )}
 
-              {/* TAB 2: READ-ONLY NODE / EDGE ANALYSIS PANEL (Zero Canvas Obstruction!) */}
+              {/* TAB 2: READ-ONLY NODE / EDGE ANALYSIS PANEL (Fixed slot heights + internal scrolling) */}
               {effectiveDockTab === 'inspect' && selectedStateId && selectedNodeConfig && (
-                <div>
-                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                    {/* Left: State Identity + Complete Description */}
-                    <div className="flex flex-col gap-2 lg:col-span-6">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-12">
+                    {/* Left: State Identity + Scrollable Description */}
+                    <div className="flex min-h-0 flex-col gap-1.5 lg:col-span-6">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
                           {selectedStateId}
                         </span>
@@ -3653,13 +3969,13 @@ function CanvasInner({
                         )}
                       </div>
 
-                      <div className="rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
+                      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
                         {selectedNodeConfig.description || t.dockNoDesc}
                       </div>
                     </div>
 
-                    {/* Right: Clickable Incoming / Outgoing Transitions & Node Health Issues */}
-                    <div className="flex flex-col gap-2.5 border-t border-slate-200/80 pt-3 lg:col-span-6 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
+                    {/* Right: Clickable Incoming / Outgoing Transitions & Node Health Issues (internally scrollable) */}
+                    <div className="flex min-h-0 flex-col gap-2 overflow-y-auto border-t border-slate-200/80 pt-2 pr-0.5 lg:col-span-6 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0 dark:border-slate-800/80">
                     <div>
                       <div className="mb-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                         {t.dockIncomingLabel} ({selectedNodeTopology.incoming.length})
@@ -3755,13 +4071,12 @@ function CanvasInner({
                     )}
                   </div>
                 </div>
-              </div>
               )}
 
               {/* TAB 2B: READ-ONLY EDGE ANALYSIS PANEL */}
               {effectiveDockTab === 'inspect' && !selectedStateId && liveSelectedEdge?.data && (
-                <div className="space-y-2.5">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                <div className="flex min-h-0 flex-1 flex-col gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
                     <button
                       type="button"
                       onClick={() => focusNode(liveSelectedEdge.data!.sourceState)}
@@ -3779,8 +4094,9 @@ function CanvasInner({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {liveSelectedEdge.data.items.map((item, idx) => (
+                  <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {liveSelectedEdge.data.items.map((item, idx) => (
                       <div
                         key={`ei-${item.kind}-${item.event}-${item.branchIndex}-${idx}`}
                         className="rounded-lg border border-slate-200 bg-slate-50/90 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/80"
@@ -3804,14 +4120,15 @@ function CanvasInner({
                         )}
                       </div>
                     ))}
+                    </div>
                   </div>
                 </div>
               )}
 
               {/* TAB 3: STATIC TOPOLOGY HEALTH REPORT */}
               {effectiveDockTab === 'health' && health && (
-                <div>
-                  <div className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="flex min-h-0 flex-1 flex-col gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-3 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                     <span>
                       {t.metricStates}: {health.metrics.totalStates}
                     </span>
@@ -3835,7 +4152,7 @@ function CanvasInner({
                       {t.healthAllGood}
                     </div>
                   ) : (
-                    <div className="space-y-1.5">
+                    <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
                       {health.issues.map((issue, idx) => (
                         <div
                           key={`${issue.code}-${issue.stateId ?? idx}-${idx}`}
@@ -3877,8 +4194,10 @@ function CanvasInner({
                 </div>
               )}
 
-              {/* Persistent Node AI Collaboration Strip: available across ALL bottom tabs for any clicked/active node */}
-              {aiTargetStateId && aiTargetNode && renderNodeAiSection(aiTargetStateId, aiTargetNode)}
+                </div>
+                {/* Persistent Node AI Collaboration Strip: available across ALL bottom tabs for any clicked/active node */}
+                {aiTargetStateId && aiTargetNode && renderNodeAiSection(aiTargetStateId, aiTargetNode)}
+              </div>
             </div>
           )}
         </div>
