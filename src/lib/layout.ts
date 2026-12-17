@@ -74,6 +74,7 @@ export interface ContainerNodeData extends Record<string, unknown> {
   height: number;
   absPosition?: Point2D;
   regionAccentIndex?: number;
+  initialStateName?: string;
   isRegionDone?: boolean;
   isDimmed?: boolean;
   isSimulateMode?: boolean;
@@ -346,6 +347,7 @@ async function layoutScopeWithElk(
   direction: LayoutDirection,
   labelDensity: LabelDensity,
   compactMode: boolean,
+  initialChildId?: string,
 ): Promise<{
   positions: Map<string, Point2D>;
   edgeRoutes: Map<string, { points: Point2D[]; labelPos?: Point2D }>;
@@ -369,6 +371,15 @@ async function layoutScopeWithElk(
   }
 
   const isDown = direction === 'DOWN';
+
+  // Ensure the scope's `initial` state is placed first in model order AND pinned to Layer 0 (top/left)
+  // so cyclic regions (e.g. Idle -> Active -> Idle) NEVER flip their starting node to the bottom!
+  const orderedChildren = initialChildId
+    ? [
+        ...childEntries.filter((c) => c.id === initialChildId),
+        ...childEntries.filter((c) => c.id !== initialChildId),
+      ]
+    : childEntries;
 
   try {
     const elkGraph = await elk.layout({
@@ -395,10 +406,17 @@ async function layoutScopeWithElk(
         'elk.edgeLabels.placement': 'CENTER',
         'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
       },
-      children: childEntries.map((c) => ({
+      children: orderedChildren.map((c) => ({
         id: c.id,
         width: c.width,
         height: c.height,
+        ...(initialChildId && c.id === initialChildId
+          ? {
+              layoutOptions: {
+                'elk.layered.layering.layerConstraint': 'FIRST',
+              },
+            }
+          : {}),
       })),
       edges: scopeEdges.map(({ id, group }) => {
         const dims = estimateBadgeDimensions(group.items, labelDensity);
@@ -746,12 +764,16 @@ async function buildHierarchicalGraph(
         }
       }
 
+      const containerInitialChildId = entry.node.initial
+        ? `${containerPath}.${entry.node.initial}`
+        : undefined;
       const scopeLayout = await layoutScopeWithElk(
         measuredChildren,
         intraEdges,
         'DOWN',
         options.labelDensity,
         true,
+        containerInitialChildId,
       );
 
       const contentOriginX = CONTAINER_PAD_X + scopeLayout.offsetX;
@@ -811,6 +833,7 @@ async function buildHierarchicalGraph(
       options.layoutDirection,
       options.labelDensity,
       false,
+      machine.type !== 'parallel' ? machine.initial : undefined,
     );
 
     for (const c of measuredRoots) {
@@ -908,6 +931,8 @@ async function buildHierarchicalGraph(
             height: dims.height,
             absPosition: abs,
             regionAccentIndex: entry.isRegion ? childIdx : undefined,
+            initialStateName:
+              entry.effType === 'compound' ? entry.node.initial : undefined,
           },
         });
 
@@ -1096,6 +1121,7 @@ export async function buildLayoutedGraph(
       options.layoutDirection,
       options.labelDensity,
       false,
+      machine.initial,
     );
     for (const id of stateIds) {
       const p = scopeLayout.positions.get(id) ?? { x: 0, y: 0 };

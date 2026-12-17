@@ -47,6 +47,7 @@ export const ContainerNode = memo(function ContainerNode({
     width,
     height,
     regionAccentIndex,
+    initialStateName,
     isRegionDone,
     isDimmed,
     isSimulateMode,
@@ -155,10 +156,11 @@ export const ContainerNode = memo(function ContainerNode({
 
           {isInitial && !isRegion && (
             <span
-              title="Initial State"
-              className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-cyan-500/20 text-cyan-600 dark:text-cyan-400"
+              title={t.nodeStartBadge}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-cyan-500 px-1.5 py-0.2 font-mono text-[9.5px] font-bold uppercase text-white dark:bg-cyan-500 dark:text-slate-950"
             >
               <Play className="h-2.5 w-2.5 fill-current" />
+              {t.nodeStartBadge}
             </span>
           )}
 
@@ -173,6 +175,16 @@ export const ContainerNode = memo(function ContainerNode({
           <span className="truncate font-mono text-[12.5px] font-bold tracking-tight text-slate-900 dark:text-slate-100">
             {label}
           </span>
+
+          {isRegion && initialStateName && (
+            <span
+              title={`${t.nodeStartBadge}: ${initialStateName}`}
+              className="inline-flex shrink-0 items-center gap-0.5 rounded bg-cyan-500/15 px-1.5 py-0.2 font-mono text-[9.5px] font-semibold text-cyan-700 dark:text-cyan-300"
+            >
+              <Play className="h-2 w-2 fill-current" />
+              {initialStateName}
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

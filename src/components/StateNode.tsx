@@ -73,6 +73,21 @@ export const StateNode = memo(function StateNode({
         isDimmed ? 'opacity-30' : 'opacity-100'
       }`}
     >
+      {/* High-visibility Statechart Entry Marker (`▶ START / 起点`) so every flat machine & parallel region's starting node is unmistakable even when zoomed out */}
+      {isInitial && (
+        <div
+          title={t.nodeStartBadge}
+          className={`pointer-events-none absolute -top-3 left-2.5 z-10 inline-flex items-center gap-1 rounded-full border px-2 py-0.2 font-mono text-[9.5px] font-bold uppercase tracking-wide shadow-xs ${
+            isSimActive
+              ? 'border-emerald-400 bg-emerald-600 text-white dark:border-emerald-400/80 dark:bg-emerald-500 dark:text-slate-950'
+              : 'border-cyan-400/70 bg-cyan-500 text-white dark:border-cyan-400/70 dark:bg-cyan-500 dark:text-slate-950'
+          }`}
+        >
+          <Play className="h-2.5 w-2.5 fill-current" />
+          <span>{t.nodeStartBadge}</span>
+        </div>
+      )}
+
       {/* Subtle on-demand Edit trigger anchored to node corner (Design Mode only) */}
       {!isSimulateMode && onRequestEdit && (
         <button

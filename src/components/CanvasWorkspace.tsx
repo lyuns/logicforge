@@ -514,7 +514,7 @@ function CanvasInner({
       if (target.type === 'containerNode' && !target.data.isCollapsed) {
         // Fit the entire container comfortably (even wide 5+ region parallel containers!) so all regions remain visible side-by-side
         const fitZoom = Math.min((w - 56) / dims.width, (h - 64) / dims.height);
-        const zoom = Math.min(0.98, Math.max(0.18, fitZoom));
+        const zoom = Math.min(0.98, Math.max(0.1, fitZoom));
         const gx = abs.x + dims.width / 2;
         const gy = abs.y + dims.height / 2;
         const x = w * 0.5 - gx * zoom;
@@ -2236,7 +2236,7 @@ function CanvasInner({
               setDockOpen(false);
             }
           }}
-          minZoom={0.16}
+          minZoom={0.1}
           maxZoom={1.75}
           proOptions={{ hideAttribution: true }}
         >
@@ -2882,11 +2882,13 @@ function CanvasInner({
                           {t.simRegionsActiveBadge(parallelSimView.lanes.length)}
                         </span>
                         <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                          {t.simJoinProgress(
-                            parallelSimView.doneRegionPaths.size,
-                            parallelSimView.lanes.length,
-                            parallelSimView.onDoneTarget,
-                          )}
+                          {simLogs.length === 0
+                            ? t.simParallelStartHint(parallelSimView.lanes.length)
+                            : t.simJoinProgress(
+                                parallelSimView.doneRegionPaths.size,
+                                parallelSimView.lanes.length,
+                                parallelSimView.onDoneTarget,
+                              )}
                         </span>
                       </div>
 
@@ -2925,6 +2927,8 @@ function CanvasInner({
                           ? 'border-emerald-500/40 bg-emerald-500/[0.05] dark:bg-emerald-950/25'
                           : `${REGION_CARD_BORDERS[lane.accentIndex % REGION_CARD_BORDERS.length]!} bg-slate-50/90 dark:bg-slate-900/80`;
                         const cap = formatCapacity(lane.regionNode?.meta?.capacity);
+                        const isAtRegionInitial =
+                          !lane.isFinal && lane.regionNode?.initial === lane.leafName;
 
                         return (
                           <div
@@ -2951,7 +2955,11 @@ function CanvasInner({
                                         : 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
                                     }`}
                                   >
-                                    {lane.isFinal && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                                    {lane.isFinal ? (
+                                      <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                    ) : isAtRegionInitial ? (
+                                      <Play className="h-2.5 w-2.5 shrink-0 fill-current" />
+                                    ) : null}
                                     {lane.leafName}
                                   </span>
                                 </button>

@@ -139,6 +139,7 @@ export interface Translations {
   nodeFinalFallback: string;
   nodeAtomicFallback: string;
   nodeSimActiveBadge: string;
+  nodeStartBadge: string;
 
   // Add State / Connect / Inspectors
   addStateHeading: string;
@@ -202,6 +203,7 @@ export interface Translations {
   simActiveRegionsLabel: string;
   simRegionsActiveBadge: (count: number) => string;
   simJoinProgress: (done: number, total: number, onDoneTarget?: string) => string;
+  simParallelStartHint: (count: number) => string;
   simRegionDoneWaiting: string;
   simContainerGlobalEvents: string;
   simOnDoneBanner: (container: string, target: string) => string;
@@ -434,6 +436,7 @@ const ZH_CN: Translations = {
   nodeFinalFallback: '流程终态节点',
   nodeAtomicFallback: '点击编辑节点描述与流转',
   nodeSimActiveBadge: '当前仿真激活状态',
+  nodeStartBadge: '起点',
 
   addStateHeading: '新增状态节点',
   addStatePlaceholder: '例如：VERIFYING_TOKEN',
@@ -497,6 +500,8 @@ const ZH_CN: Translations = {
     onDoneTarget
       ? `汇合进度：已完成 ${done}/${total} 个区域（全部到达 final 后触发 onDone → ${onDoneTarget}）`
       : `并发进度：已完成 ${done}/${total} 个区域`,
+  simParallelStartHint: (count) =>
+    `并行起点：已同时进入全部 ${count} 个区域的 ▶ 初始节点，可任选区域独立推进`,
   simRegionDoneWaiting: '本区域已完成，等待其他区域汇合',
   simContainerGlobalEvents: '容器级全局事件：',
   simOnDoneBanner: (container, target) => `⚡ onDone 汇合触发：${container} 全部区域完成 → ${target}`,
@@ -774,6 +779,7 @@ const YUE: Translations = {
   nodeFinalFallback: '流程終態節點',
   nodeAtomicFallback: '撳一下編輯節點描述同流轉',
   nodeSimActiveBadge: '而家仿真激活緊',
+  nodeStartBadge: '起點',
 
   addStateHeading: '新增狀態節點',
   addStatePlaceholder: '例如：VERIFYING_TOKEN',
@@ -837,6 +843,8 @@ const YUE: Translations = {
     onDoneTarget
       ? `匯合進度：搞掂咗 ${done}/${total} 個區域（全部到 final 自動觸發 onDone → ${onDoneTarget}）`
       : `並發進度：搞掂咗 ${done}/${total} 個區域`,
+  simParallelStartHint: (count) =>
+    `並行起點：已經同時進入全部 ${count} 個區域嘅 ▶ 初始節點，可以隨意揀區域推進`,
   simRegionDoneWaiting: '呢個區域搞掂咗，等緊其他區域匯合',
   simContainerGlobalEvents: '容器級全局事件：',
   simOnDoneBanner: (container, target) => `⚡ onDone 匯合觸發：${container} 所有區域完成 → ${target}`,
@@ -1114,6 +1122,7 @@ const EN: Translations = {
   nodeFinalFallback: 'Terminal final state',
   nodeAtomicFallback: 'Click to edit state & transitions',
   nodeSimActiveBadge: 'Active simulation state',
+  nodeStartBadge: 'START',
 
   addStateHeading: 'Add State Node',
   addStatePlaceholder: 'e.g. VERIFYING_TOKEN',
@@ -1177,6 +1186,8 @@ const EN: Translations = {
     onDoneTarget
       ? `Join progress: ${done}/${total} regions done (triggers onDone → ${onDoneTarget})`
       : `Parallel progress: ${done}/${total} regions done`,
+  simParallelStartHint: (count) =>
+    `Parallel entry: all ${count} regions started at their ▶ initial states — step any region independently`,
   simRegionDoneWaiting: 'Finished — waiting for other regions',
   simContainerGlobalEvents: 'Container-level events:',
   simOnDoneBanner: (container, target) => `⚡ onDone joined: all regions in ${container} finished → ${target}`,
