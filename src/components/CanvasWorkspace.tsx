@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -11,8 +11,12 @@ import {
   useNodesState,
   useReactFlow,
   type Connection,
-  type OnNodeDrag,
+  type EdgeChange,
+  type EdgeMarker,
   type EdgeMouseHandler,
+  type NodeChange,
+  type NodeMouseHandler,
+  type OnNodeDrag,
 } from '@xyflow/react';
 import {
   Activity,
@@ -87,6 +91,22 @@ import { TransitionEdge } from './TransitionEdge';
 
 const nodeTypes = { stateNode: StateNode, containerNode: ContainerNode };
 const edgeTypes = { transitionEdge: TransitionEdge };
+const EMPTY_ISSUES: NonNullable<HealthReport['nodeIssues'][string]> = [];
+
+const arrowMarkerCache = new Map<string, EdgeMarker>();
+function getCachedArrowMarker(color: string): EdgeMarker {
+  let cached = arrowMarkerCache.get(color);
+  if (!cached) {
+    cached = {
+      type: MarkerType.ArrowClosed,
+      width: 16,
+      height: 16,
+      color,
+    };
+    arrowMarkerCache.set(color, cached);
+  }
+  return cached;
+}
 
 const REGION_DOT_COLORS = [
   'bg-sky-500',
@@ -1977,12 +1997,7 @@ function CanvasInner({
       return {
         ...e,
         animated,
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          width: 16,
-          height: 16,
-          color: stroke,
-        },
+        markerEnd: getCachedArrowMarker(stroke),
         data: {
           ...e.data!,
           stroke,
@@ -2373,7 +2388,7 @@ function CanvasInner({
     return nodes.map((n) => {
       const isSimActive = isSimulateMode && simActivePaths.has(n.id);
       const isSimVisited = isSimulateMode && simVisitedStates.has(n.id);
-      const issues = health?.nodeIssues[n.id] ?? [];
+      const issues = health?.nodeIssues[n.id] ?? EMPTY_ISSUES;
       const isDimmed = hasFocus ? !activeSet.has(n.id) : false;
 
       if (n.type === 'containerNode') {
@@ -2668,10 +2683,60 @@ function CanvasInner({
     }
   };
 
+  const handleSafeNodesChange = useCallback(
+    (changes: NodeChange<StudioNode>[]) => {
+      const safe = changes.filter((c) => c.type !== 'remove');
+      if (safe.length > 0) onNodesChange(safe);
+    },
+    [onNodesChange],
+  );
+
+  const handleSafeEdgesChange = useCallback(
+    (changes: EdgeChange<StudioEdge>[]) => {
+      const safe = changes.filter((c) => c.type !== 'remove');
+      if (safe.length > 0) onEdgesChange(safe);
+    },
+    [onEdgesChange],
+  );
+
+  const handleNodeMouseEnter: NodeMouseHandler<StudioNode> = useCallback(
+    (_e, node) => {
+      if (node.type !== 'containerNode') {
+        scheduleHoverState(node.id);
+      }
+    },
+    [scheduleHoverState],
+  );
+
+  const handleEdgeMouseEnter: EdgeMouseHandler<StudioEdge> = useCallback(
+    (_e, edge) => {
+      scheduleHoverEdge(edge.id);
+    },
+    [scheduleHoverEdge],
+  );
+
+  const handleNodeClick: NodeMouseHandler<StudioNode> = useCallback(
+    (_e, node) => {
+      selectNodePreservingTab(node.id);
+    },
+    [selectNodePreservingTab],
+  );
+
+  const handlePaneClick = useCallback(() => {
+    setSelectedStateId(null);
+    setSelectedEdge(null);
+    setEditTarget(null);
+    if (isSimulateModeRef.current) {
+      setDockTab('simulate');
+    } else if (dockTabRef.current === 'inspect') {
+      setDockOpen(false);
+    }
+  }, []);
+
   return (
     <div className="relative flex h-full flex-1 flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
-      {/* Docked canvas toolbar (never overlaps top nodes) */}
-      <div className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 py-1.5 backdrop-blur dark:border-slate-800/80 dark:bg-slate-950/95">
+      {/* Docked canvas toolbar (opaque surface avoids WebKit backdrop-blur repaint overhead during pan/zoom!) */}
+      <div className="z-20 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white px-3 py-1.5 dark:border-slate-800/80 dark:bg-slate-950">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -2971,40 +3036,17 @@ function CanvasInner({
           edgeTypes={edgeTypes}
           nodesDraggable={!isSimulateMode && !isHierarchicalMachine}
           deleteKeyCode={null}
-          onNodesChange={(changes) => {
-            const safe = changes.filter((c) => c.type !== 'remove');
-            if (safe.length > 0) onNodesChange(safe);
-          }}
-          onEdgesChange={(changes) => {
-            const safe = changes.filter((c) => c.type !== 'remove');
-            if (safe.length > 0) onEdgesChange(safe);
-          }}
+          onNodesChange={handleSafeNodesChange}
+          onEdgesChange={handleSafeEdgesChange}
           onNodeDragStop={handleNodeDragStop}
           onConnect={handleConnect}
-          onNodeMouseEnter={(_e, node) => {
-            // Never dim all edges when hovering over a parallel/compound/region container background,
-            // and wait briefly (HOVER_DIM_DELAY_MS) before dimming so passing the mouse over nodes never flickers!
-            if (node.type !== 'containerNode') {
-              scheduleHoverState(node.id);
-            }
-          }}
-          onNodeMouseLeave={() => clearHoverFocusImmediate()}
-          onEdgeMouseEnter={(_e, edge) => scheduleHoverEdge(edge.id)}
-          onEdgeMouseLeave={() => clearHoverFocusImmediate()}
-          onNodeClick={(_e, node) => {
-            selectNodePreservingTab(node.id);
-          }}
+          onNodeMouseEnter={handleNodeMouseEnter}
+          onNodeMouseLeave={clearHoverFocusImmediate}
+          onEdgeMouseEnter={handleEdgeMouseEnter}
+          onEdgeMouseLeave={clearHoverFocusImmediate}
+          onNodeClick={handleNodeClick}
           onEdgeClick={handleEdgeClick}
-          onPaneClick={() => {
-            setSelectedStateId(null);
-            setSelectedEdge(null);
-            setEditTarget(null);
-            if (isSimulateMode) {
-              setDockTab('simulate');
-            } else if (dockTab === 'inspect') {
-              setDockOpen(false);
-            }
-          }}
+          onPaneClick={handlePaneClick}
           minZoom={0.1}
           maxZoom={1.75}
           proOptions={{ hideAttribution: true }}
@@ -4462,10 +4504,10 @@ function CanvasInner({
   );
 }
 
-export function CanvasWorkspace(props: CanvasWorkspaceProps) {
+export const CanvasWorkspace = memo(function CanvasWorkspace(props: CanvasWorkspaceProps) {
   return (
     <ReactFlowProvider>
       <CanvasInner {...props} />
     </ReactFlowProvider>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   Bot,
   FileText,
@@ -33,7 +33,7 @@ interface SidebarProps {
   onResetDemos?: () => void;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   mode,
   collapsed,
   onToggleCollapse,
@@ -314,4 +314,4 @@ export function Sidebar({
       )}
     </aside>
   );
-}
+});

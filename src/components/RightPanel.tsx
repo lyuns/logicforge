@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import {
   Check,
@@ -29,6 +29,19 @@ import { extractGuardNames, type SimLogEntry } from '../lib/simulator';
 
 export type RightTab = 'json' | 'simulate' | 'history' | 'codegen';
 
+const MONACO_OPTIONS = {
+  minimap: { enabled: false },
+  fontSize: 12,
+  lineHeight: 20,
+  tabSize: 2,
+  wordWrap: 'on' as const,
+  scrollBeyondLastLine: false,
+  smoothScrolling: false,
+  formatOnPaste: true,
+  automaticLayout: true,
+  padding: { top: 10 },
+};
+
 interface RightPanelProps {
   theme: ThemeMode;
   collapsed: boolean;
@@ -51,7 +64,7 @@ interface RightPanelProps {
   onRestoreSnapshot: (snapshotId: string) => Promise<void>;
 }
 
-export function RightPanel({
+export const RightPanel = memo(function RightPanel({
   theme,
   collapsed,
   onToggleCollapse,
@@ -79,10 +92,28 @@ export function RightPanel({
   const [snapReason, setSnapReason] = useState('');
   const [comparingSnapId, setComparingSnapId] = useState<string | null>(null);
   const [compareBaseline, setCompareBaseline] = useState<StateMachineConfig | null>(null);
+  const monacoDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [hasOpenedJson, setHasOpenedJson] = useState(() => !collapsed && activeTab === 'json');
 
-  // Sync Monaco editor whenever machine changes from Canvas / Undo / MCP hot-reload
-  const serializedMachine = useMemo(() => JSON.stringify(machine, null, 2), [machine]);
   useEffect(() => {
+    if (!collapsed && activeTab === 'json' && !hasOpenedJson) {
+      setHasOpenedJson(true);
+    }
+  }, [collapsed, activeTab, hasOpenedJson]);
+
+  useEffect(() => {
+    return () => {
+      if (monacoDebounceRef.current) clearTimeout(monacoDebounceRef.current);
+    };
+  }, []);
+
+  // Lazy-serialize JSON ONLY when the JSON editor tab is actually open (avoids stringify lag during simulation/browsing!)
+  const serializedMachine = useMemo(
+    () => (collapsed || activeTab !== 'json' ? '' : JSON.stringify(machine, null, 2)),
+    [machine, collapsed, activeTab],
+  );
+  useEffect(() => {
+    if (!serializedMachine) return;
     setJsonDraft((prev) => (prev === serializedMachine ? prev : serializedMachine));
     setJsonError(null);
   }, [serializedMachine]);
@@ -90,36 +121,43 @@ export function RightPanel({
   const handleMonacoChange = (value: string | undefined) => {
     const text = value ?? '';
     setJsonDraft(text);
-    try {
-      const parsed = JSON.parse(text) as StateMachineConfig;
-      if (
-        !parsed ||
-        typeof parsed !== 'object' ||
-        !parsed.id ||
-        !parsed.states ||
-        (parsed.type !== 'parallel' && !parsed.initial)
-      ) {
-        setJsonError(t.jsonSchemaError);
-        return;
+    if (monacoDebounceRef.current) clearTimeout(monacoDebounceRef.current);
+    monacoDebounceRef.current = setTimeout(() => {
+      monacoDebounceRef.current = null;
+      try {
+        const parsed = JSON.parse(text) as StateMachineConfig;
+        if (
+          !parsed ||
+          typeof parsed !== 'object' ||
+          !parsed.id ||
+          !parsed.states ||
+          (parsed.type !== 'parallel' && !parsed.initial)
+        ) {
+          setJsonError(t.jsonSchemaError);
+          return;
+        }
+        setJsonError(null);
+        if (JSON.stringify(parsed, null, 2) !== serializedMachine) {
+          onChangeMachine(parsed);
+        }
+      } catch (err) {
+        setJsonError(err instanceof Error ? err.message : t.jsonSyntaxError);
       }
-      setJsonError(null);
-      if (JSON.stringify(parsed, null, 2) !== serializedMachine) {
-        onChangeMachine(parsed);
-      }
-    } catch (err) {
-      setJsonError(err instanceof Error ? err.message : t.jsonSyntaxError);
-    }
+    }, 220);
   };
 
   const effectiveBaseline = compareBaseline ?? baselineMachine;
   const diffs = useMemo(
-    () => computeMachineDiff(effectiveBaseline, machine),
-    [effectiveBaseline, machine],
+    () => (collapsed ? [] : computeMachineDiff(effectiveBaseline, machine)),
+    [effectiveBaseline, machine, collapsed],
   );
-  const guardNames = useMemo(() => extractGuardNames(machine), [machine]);
+  const guardNames = useMemo(
+    () => (collapsed || activeTab !== 'simulate' ? [] : extractGuardNames(machine)),
+    [machine, collapsed, activeTab],
+  );
   const generatedCode = useMemo(
-    () => generateCodeSkeleton(machine, codegenLang),
-    [machine, codegenLang],
+    () => (collapsed || activeTab !== 'codegen' ? '' : generateCodeSkeleton(machine, codegenLang)),
+    [machine, codegenLang, collapsed, activeTab],
   );
 
   const handleCopyClaudeDiff = async () => {
@@ -265,9 +303,13 @@ export function RightPanel({
         </button>
       </div>
 
-      {/* Tab 1: Monaco Live Bidirectional JSON Editor */}
-      {activeTab === 'json' && (
-        <div className="flex flex-1 flex-col overflow-hidden">
+      {/* Tab 1: Monaco Live Bidirectional JSON Editor (kept mounted via CSS once opened so toggling Design <-> Simulate never destroys & reboots Monaco!) */}
+      {hasOpenedJson && (
+        <div
+          className={
+            activeTab === 'json' ? 'flex flex-1 flex-col overflow-hidden' : 'hidden'
+          }
+        >
           {jsonError && (
             <div className="border-b border-rose-500/30 bg-rose-500/10 px-3 py-1.5 font-mono text-[11px] text-rose-600 dark:text-rose-300">
               {jsonError}
@@ -280,17 +322,7 @@ export function RightPanel({
               theme={theme === 'dark' ? 'vs-dark' : 'light'}
               value={jsonDraft}
               onChange={handleMonacoChange}
-              options={{
-                minimap: { enabled: false },
-                fontSize: 12,
-                lineHeight: 20,
-                tabSize: 2,
-                wordWrap: 'on',
-                scrollBeyondLastLine: false,
-                smoothScrolling: true,
-                formatOnPaste: true,
-                padding: { top: 10 },
-              }}
+              options={MONACO_OPTIONS}
             />
           </div>
         </div>
@@ -587,4 +619,4 @@ export function RightPanel({
       )}
     </aside>
   );
-}
+});

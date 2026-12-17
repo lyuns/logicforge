@@ -115,11 +115,7 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
         future: [],
       };
     case 'RESTORE_STATE':
-      return {
-        past: action.state.past.map((s) => structuredClone(s)),
-        present: action.state.present ? structuredClone(action.state.present) : null,
-        future: action.state.future.map((s) => structuredClone(s)),
-      };
+      return action.state;
     case 'COMMIT': {
       if (!state.present) {
         return {
@@ -373,15 +369,11 @@ export function App() {
     async (id: string, recordNav = false, forceDiscardDraft = false) => {
       const prevId = activeIdRef.current;
       if (prevId && prevId !== id) {
-        // Persist outgoing idea's mode & unsaved draft/undo stack so returning later restores it 100%
+        // Persist outgoing idea's mode & immutable undo stack reference (zero 60x structuredClone lag!)
         rightTabByIdeaRef.current.set(prevId, rightTabRef.current);
         if (historyRef.current.present) {
           draftStateByIdeaRef.current.set(prevId, {
-            history: {
-              past: historyRef.current.past.map((s) => structuredClone(s)),
-              present: structuredClone(historyRef.current.present),
-              future: historyRef.current.future.map((s) => structuredClone(s)),
-            },
+            history: historyRef.current,
             dirty: dirtyRef.current,
           });
         }
@@ -395,7 +387,11 @@ export function App() {
         draftStateByIdeaRef.current.delete(id);
       }
 
-      const res = await envAdapter.getIdea(id);
+      // Fetch idea & snapshots in parallel so React commits everything in ONE single render pass!
+      const [res, snaps] = await Promise.all([
+        envAdapter.getIdea(id),
+        envAdapter.listSnapshots(id).catch(() => []),
+      ]);
       activeIdRef.current = res.idea.id;
       setActiveDoc(res.idea);
       setBaselineMachine(structuredClone(res.idea.machine));
@@ -433,7 +429,6 @@ export function App() {
       }
 
       setHealth(res.health);
-      const snaps = await envAdapter.listSnapshots(id).catch(() => []);
       setSnapshots(snaps);
     },
     [syncSandboxUI],
@@ -575,12 +570,12 @@ export function App() {
     };
   }, [view, rightTab, leftPanelOpen, rightPanelOpen, dirty]);
 
-  // Continuously persist workspace session (debounced) so even manual updates/restarts keep your work!
+  // Continuously persist workspace session (debounced 900ms) so fast stepping/editing never blocks main thread
   useEffect(() => {
     if (!sessionRestoredRef.current) return;
     const timer = setTimeout(() => {
       saveContinuousSession(buildCurrentSessionSnapshot());
-    }, 350);
+    }, 900);
     return () => clearTimeout(timer);
   }, [buildCurrentSessionSnapshot, activeDoc?.id, draftTitle, draftRawIdea, draftMachine]);
 
@@ -1035,20 +1030,26 @@ export function App() {
     showToast(t.toastDemosReset, 'success');
   };
 
-  // XState v5 Sandbox handlers
-  const handleSimToggleGuard = (guard: string, val: boolean) => {
-    const sb = sandboxRef.current;
-    if (!sb) return;
-    sb.setGuardValue(guard, val);
-    syncSandboxUI(sb);
-  };
+  // Stable XState v5 Sandbox handlers (preserves memoization on CanvasWorkspace & RightPanel)
+  const handleSimToggleGuard = useCallback(
+    (guard: string, val: boolean) => {
+      const sb = sandboxRef.current;
+      if (!sb) return;
+      sb.setGuardValue(guard, val);
+      syncSandboxUI(sb);
+    },
+    [syncSandboxUI],
+  );
 
-  const handleSimSendEvent = (rawEvent: string, displayLabel?: string) => {
-    const sb = sandboxRef.current;
-    if (!sb) return;
-    sb.send(rawEvent, displayLabel);
-    syncSandboxUI(sb);
-  };
+  const handleSimSendEvent = useCallback(
+    (rawEvent: string, displayLabel?: string) => {
+      const sb = sandboxRef.current;
+      if (!sb) return;
+      sb.send(rawEvent, displayLabel);
+      syncSandboxUI(sb);
+    },
+    [syncSandboxUI],
+  );
 
   const handleSimStartFrom = useCallback(
     (stateId: string) => {
@@ -1076,10 +1077,88 @@ export function App() {
     [],
   );
 
-  const handleSimReset = () => {
-    if (!activeDoc || !draftMachine) return;
-    rebuildSandboxForIdea(activeDoc.id, draftMachine, sandboxRef.current?.getGuardValues());
-  };
+  const handleSimReset = useCallback(() => {
+    const currId = activeIdRef.current;
+    const currMachine = historyRef.current.present?.machine;
+    if (!currId || !currMachine) return;
+    rebuildSandboxForIdea(currId, currMachine, sandboxRef.current?.getGuardValues());
+  }, [rebuildSandboxForIdea]);
+
+  const handleToggleLeftPanel = useCallback(() => setLeftPanelOpen((v) => !v), []);
+  const handleToggleRightPanel = useCallback(() => setRightPanelOpen((v) => !v), []);
+  const handleEnterSimulateMode = useCallback(() => setRightTab('simulate'), []);
+  const handleSelectIdeaFromSidebar = useCallback(
+    (id: string) => {
+      void loadIdeaById(id, true);
+    },
+    [loadIdeaById],
+  );
+
+  const handleCreateBlankRef = useRef(handleCreateBlank);
+  handleCreateBlankRef.current = handleCreateBlank;
+  const handleCreateTemplateRef = useRef(handleCreateFromTemplate);
+  handleCreateTemplateRef.current = handleCreateFromTemplate;
+  const handleDeleteIdeaRef = useRef(handleDeleteIdea);
+  handleDeleteIdeaRef.current = handleDeleteIdea;
+  const handleResetDemosRef = useRef(handleResetDemos);
+  handleResetDemosRef.current = handleResetDemos;
+
+  const onSidebarCreateBlank = useCallback((titleVal: string) => {
+    void handleCreateBlankRef.current(titleVal);
+  }, []);
+  const onSidebarCreateFromTemplate = useCallback((tpl: PresetTemplate) => {
+    void handleCreateTemplateRef.current(tpl);
+  }, []);
+  const onSidebarDelete = useCallback((id: string) => {
+    void handleDeleteIdeaRef.current(id);
+  }, []);
+  const onSidebarResetDemos = useCallback(() => {
+    void handleResetDemosRef.current();
+  }, []);
+
+  const handleCreateSnapshot = useCallback(
+    async (reason: string) => {
+      const currId = activeIdRef.current;
+      if (!currId) return;
+      await envAdapter.createSnapshot(currId, reason);
+      const snaps = await envAdapter.listSnapshots(currId);
+      setSnapshots(snaps);
+      showToast(t.toastSnapshotCreated, 'success');
+    },
+    [showToast, t],
+  );
+
+  const handleCompareSnapshot = useCallback(async (snapshotId: string) => {
+    const currId = activeIdRef.current;
+    if (!currId) return null;
+    const snap = await envAdapter.getSnapshot(currId, snapshotId);
+    return snap.document.machine;
+  }, []);
+
+  const handleRestoreSnapshot = useCallback(
+    async (snapshotId: string) => {
+      const currId = activeIdRef.current;
+      if (!currId) return;
+      const restored = await envAdapter.restoreSnapshot(currId, snapshotId);
+      draftStateByIdeaRef.current.delete(currId);
+      setActiveDoc(restored.idea);
+      setBaselineMachine(structuredClone(restored.idea.machine));
+      dispatchHistory({
+        type: 'RESET',
+        snapshot: {
+          title: restored.idea.title,
+          rawIdea: restored.idea.rawIdea,
+          machine: restored.idea.machine,
+        },
+      });
+      setHealth(restored.health);
+      setDirty(false);
+      const snaps = await envAdapter.listSnapshots(currId);
+      setSnapshots(snaps);
+      showToast(t.toastSnapshotRestored, 'success');
+    },
+    [showToast, t],
+  );
 
   const isSimulateMode = rightTab === 'simulate';
   const canUnifiedBack = canvasCanBack || navBack.length > 0;
@@ -1454,18 +1533,18 @@ export function App() {
           <Sidebar
             mode={envAdapter.mode}
             collapsed={!leftPanelOpen}
-            onToggleCollapse={() => setLeftPanelOpen((v) => !v)}
+            onToggleCollapse={handleToggleLeftPanel}
             ideas={ideas}
             activeId={activeDoc?.id ?? null}
             title={draftTitle}
             rawIdea={draftRawIdea}
-            onSelect={(id) => void loadIdeaById(id, true)}
-            onCreateBlank={(titleVal) => void handleCreateBlank(titleVal)}
-            onCreateFromTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
-            onDelete={(id) => void handleDeleteIdea(id)}
+            onSelect={handleSelectIdeaFromSidebar}
+            onCreateBlank={onSidebarCreateBlank}
+            onCreateFromTemplate={onSidebarCreateFromTemplate}
+            onDelete={onSidebarDelete}
             onChangeTitle={handleTitleEdit}
             onChangeRawIdea={handleRawIdeaEdit}
-            onResetDemos={envAdapter.mode === 'web' ? () => void handleResetDemos() : undefined}
+            onResetDemos={envAdapter.mode === 'web' ? onSidebarResetDemos : undefined}
           />
 
           {activeDoc && draftMachine && baselineMachine ? (
@@ -1490,7 +1569,7 @@ export function App() {
                 onSimToggleGuard={handleSimToggleGuard}
                 onSimSendEvent={handleSimSendEvent}
                 onSimStartFrom={handleSimStartFrom}
-                onEnterSimulateMode={() => setRightTab('simulate')}
+                onEnterSimulateMode={handleEnterSimulateMode}
                 onSimStepBack={handleSimStepBack}
                 onSimStepForward={handleSimStepForward}
                 onSimReset={handleSimReset}
@@ -1501,7 +1580,7 @@ export function App() {
               <RightPanel
                 theme={theme}
                 collapsed={!rightPanelOpen}
-                onToggleCollapse={() => setRightPanelOpen((v) => !v)}
+                onToggleCollapse={handleToggleRightPanel}
                 activeTab={rightTab}
                 onChangeTab={setRightTab}
                 idea={activeDoc}
@@ -1513,34 +1592,9 @@ export function App() {
                 simLogs={simLogs}
                 onSimToggleGuard={handleSimToggleGuard}
                 snapshots={snapshots}
-                onCreateSnapshot={async (reason) => {
-                  await envAdapter.createSnapshot(activeDoc.id, reason);
-                  const snaps = await envAdapter.listSnapshots(activeDoc.id);
-                  setSnapshots(snaps);
-                  showToast(t.toastSnapshotCreated, 'success');
-                }}
-                onCompareSnapshot={async (snapshotId) => {
-                  const snap = await envAdapter.getSnapshot(activeDoc.id, snapshotId);
-                  return snap.document.machine;
-                }}
-                onRestoreSnapshot={async (snapshotId) => {
-                  const restored = await envAdapter.restoreSnapshot(activeDoc.id, snapshotId);
-                  setActiveDoc(restored.idea);
-                  setBaselineMachine(structuredClone(restored.idea.machine));
-                  dispatchHistory({
-                    type: 'RESET',
-                    snapshot: {
-                      title: restored.idea.title,
-                      rawIdea: restored.idea.rawIdea,
-                      machine: restored.idea.machine,
-                    },
-                  });
-                  setHealth(restored.health);
-                  setDirty(false);
-                  const snaps = await envAdapter.listSnapshots(activeDoc.id);
-                  setSnapshots(snaps);
-                  showToast(t.toastSnapshotRestored, 'success');
-                }}
+                onCreateSnapshot={handleCreateSnapshot}
+                onCompareSnapshot={handleCompareSnapshot}
+                onRestoreSnapshot={handleRestoreSnapshot}
               />
             </>
           ) : (

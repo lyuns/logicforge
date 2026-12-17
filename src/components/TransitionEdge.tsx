@@ -51,6 +51,46 @@ function midpointAlongPolyline(points: Point2D[]): Point2D {
  * 3. Renders self-loops cleanly outside the right side of the node.
  * 4. Smoothly falls back to React Flow smooth-step path when the user manually drags nodes.
  */
+function areEdgePropsEqual(
+  prev: Readonly<EdgeProps<StudioEdge>>,
+  next: Readonly<EdgeProps<StudioEdge>>,
+): boolean {
+  if (
+    prev.id !== next.id ||
+    prev.selected !== next.selected ||
+    prev.markerEnd !== next.markerEnd ||
+    prev.sourceX !== next.sourceX ||
+    prev.sourceY !== next.sourceY ||
+    prev.targetX !== next.targetX ||
+    prev.targetY !== next.targetY ||
+    prev.sourcePosition !== next.sourcePosition ||
+    prev.targetPosition !== next.targetPosition
+  ) {
+    return false;
+  }
+  const pd = prev.data;
+  const nd = next.data;
+  if (pd === nd) return true;
+  if (!pd || !nd) return false;
+  return (
+    pd.stroke === nd.stroke &&
+    pd.isSimActiveSource === nd.isSimActiveSource &&
+    pd.isHighlighted === nd.isHighlighted &&
+    pd.isDimmed === nd.isDimmed &&
+    pd.isSimulateMode === nd.isSimulateMode &&
+    pd.isOnDone === nd.isOnDone &&
+    pd.isSelfLoop === nd.isSelfLoop &&
+    pd.hasReverseEdge === nd.hasReverseEdge &&
+    pd.layoutDirection === nd.layoutDirection &&
+    pd.labelDensity === nd.labelDensity &&
+    pd.cachedPath === nd.cachedPath &&
+    pd.cachedLabelPos === nd.cachedLabelPos &&
+    pd.elkPoints === nd.elkPoints &&
+    pd.elkLabelPos === nd.elkLabelPos &&
+    pd.items === nd.items
+  );
+}
+
 export const TransitionEdge = memo(function TransitionEdge({
   id,
   sourceX,
@@ -101,6 +141,16 @@ export const TransitionEdge = memo(function TransitionEdge({
       edgePath = `M ${rightX} ${topEdgeY} C ${rightX + 16} ${loopTopY}, ${leftX - 16} ${loopTopY}, ${leftX} ${topEdgeY}`;
       labelX = (leftX + rightX) / 2;
       labelY = loopTopY - 10;
+    }
+  } else if (data?.cachedPath) {
+    edgePath = data.cachedPath;
+    if (data.cachedLabelPos) {
+      labelX = data.cachedLabelPos.x;
+      labelY = data.cachedLabelPos.y;
+    } else if (elkPoints && elkPoints.length >= 2) {
+      const pos = elkLabelPos ?? midpointAlongPolyline(elkPoints);
+      labelX = pos.x;
+      labelY = pos.y;
     }
   } else if (elkPoints && elkPoints.length >= 2) {
     edgePath = buildRoundedOrthogonalPath(elkPoints, 12);
@@ -162,12 +212,12 @@ export const TransitionEdge = memo(function TransitionEdge({
               transition: 'opacity 150ms ease',
             }}
             title={items.map((i) => i.label).join('\n')}
-            className={`group nodrag nopan flex max-w-[236px] cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 shadow-sm backdrop-blur-sm transition-colors ${
+            className={`group nodrag nopan flex max-w-[236px] cursor-pointer items-center gap-1.5 rounded-md border px-2 py-0.5 shadow-sm transition-colors ${
               selected || isHighlighted
-                ? 'z-40 border-cyan-500 bg-cyan-50/98 text-cyan-900 dark:bg-cyan-950/98 dark:text-cyan-100'
+                ? 'z-40 border-cyan-500 bg-cyan-50 text-cyan-900 dark:bg-cyan-950 dark:text-cyan-100'
                 : isSimActiveSource
-                  ? 'z-20 border-emerald-500/60 bg-emerald-50/95 text-emerald-900 dark:bg-emerald-950/95 dark:text-emerald-100'
-                  : 'z-10 border-slate-200/95 bg-white/95 text-slate-700 hover:border-cyan-400 dark:border-slate-700/90 dark:bg-slate-900/95 dark:text-slate-200 dark:hover:border-cyan-500/70'
+                  ? 'z-20 border-emerald-500/60 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100'
+                  : 'z-10 border-slate-200 bg-white text-slate-700 hover:border-cyan-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/70'
             }`}
           >
             <div className="flex min-w-0 flex-col gap-0.5">
@@ -234,4 +284,4 @@ export const TransitionEdge = memo(function TransitionEdge({
       )}
     </>
   );
-});
+}, areEdgePropsEqual);

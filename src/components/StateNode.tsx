@@ -14,6 +14,29 @@ import { useI18n } from '../lib/i18n';
 import { formatCapacity } from '../lib/stateTree';
 import type { StudioLeafNode } from '../lib/layout';
 
+function areStateNodePropsEqual(
+  prev: Readonly<NodeProps<StudioLeafNode>>,
+  next: Readonly<NodeProps<StudioLeafNode>>,
+): boolean {
+  if (prev.selected !== next.selected || prev.id !== next.id) return false;
+  const pd = prev.data;
+  const nd = next.data;
+  if (pd === nd) return true;
+  return (
+    pd.stateId === nd.stateId &&
+    pd.label === nd.label &&
+    pd.config === nd.config &&
+    pd.isInitial === nd.isInitial &&
+    pd.isSimActive === nd.isSimActive &&
+    pd.isSimVisited === nd.isSimVisited &&
+    pd.layoutDirection === nd.layoutDirection &&
+    pd.isDimmed === nd.isDimmed &&
+    pd.isSimulateMode === nd.isSimulateMode &&
+    pd.issues.length === nd.issues.length &&
+    (pd.issues.length === 0 || pd.issues === nd.issues)
+  );
+}
+
 export const StateNode = memo(function StateNode({
   data,
   selected,
@@ -136,7 +159,7 @@ export const StateNode = memo(function StateNode({
       />
 
       <div
-        className={`flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border shadow-sm transition-all duration-150 ${borderClass} ${bgClass}`}
+        className={`flex h-full w-full flex-col justify-between overflow-hidden rounded-xl border shadow-sm transition-colors duration-150 ${borderClass} ${bgClass}`}
       >
         {/* Main state card body */}
         <div className="px-3 pt-2 pb-1">
@@ -249,4 +272,4 @@ export const StateNode = memo(function StateNode({
       />
     </div>
   );
-});
+}, areStateNodePropsEqual);

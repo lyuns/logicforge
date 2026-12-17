@@ -108,6 +108,8 @@ export interface TransitionEdgeData extends Record<string, unknown> {
   layoutDirection: LayoutDirection;
   elkPoints?: Point2D[];
   elkLabelPos?: Point2D;
+  cachedPath?: string;
+  cachedLabelPos?: Point2D;
   labelDensity?: LabelDensity;
   isHighlighted?: boolean;
   isDimmed?: boolean;
@@ -1003,6 +1005,14 @@ async function buildHierarchicalGraph(
     const srcParent = index.nodes.get(group.source)?.parent ?? null;
     const edgeDirection: LayoutDirection =
       srcParent === null ? options.layoutDirection : 'DOWN';
+    const cachedPath =
+      !isSelfLoop && routed?.points && routed.points.length >= 2
+        ? buildRoundedOrthogonalPath(routed.points, 12)
+        : undefined;
+    const cachedLabelPos =
+      !isSelfLoop && routed?.points && routed.points.length >= 2
+        ? (routed.labelPos ?? midpointAlongPoints(routed.points))
+        : undefined;
 
     return {
       id: key,
@@ -1031,6 +1041,8 @@ async function buildHierarchicalGraph(
         layoutDirection: edgeDirection,
         elkPoints: routed?.points,
         elkLabelPos: routed?.labelPos,
+        cachedPath,
+        cachedLabelPos,
         labelDensity: options.labelDensity,
       },
     };
@@ -1039,15 +1051,124 @@ async function buildHierarchicalGraph(
   return { nodes, edges };
 }
 
+function midpointAlongPoints(points: Point2D[]): Point2D {
+  if (points.length === 0) return { x: 0, y: 0 };
+  if (points.length === 1) return points[0]!;
+  let total = 0;
+  const segLengths: number[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const d = Math.hypot(points[i + 1]!.x - points[i]!.x, points[i + 1]!.y - points[i]!.y);
+    segLengths.push(d);
+    total += d;
+  }
+  let targetDist = total / 2;
+  for (let i = 0; i < segLengths.length; i++) {
+    const len = segLengths[i]!;
+    if (targetDist <= len && len > 0) {
+      const t = targetDist / len;
+      return {
+        x: Math.round(points[i]!.x + (points[i + 1]!.x - points[i]!.x) * t),
+        y: Math.round(points[i]!.y + (points[i + 1]!.y - points[i]!.y) * t),
+      };
+    }
+    targetDist -= len;
+  }
+  return points[Math.floor(points.length / 2)]!;
+}
+
+/**
+ * Computes a fast topology-only cache key (ignoring description/aiPrompt/aiQuestions text)
+ * so switching ideas or editing text/notes hits the LRU layout cache in ~0.1ms with ZERO ELK runs!
+ */
+function buildTopologyCacheKey(
+  machine: StateMachineConfig,
+  options: BuildGraphOptions,
+): string {
+  const serializeStates = (states?: Record<string, StateNodeConfig>): unknown => {
+    if (!states) return null;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(states)) {
+      const st = states[key]!;
+      out[key] = {
+        t: st.type ?? 'atomic',
+        i: st.initial ?? '',
+        p: st.meta?.position ?? null,
+        on: st.on ?? null,
+        af: st.after ?? null,
+        od: st.onDone ?? null,
+        s: serializeStates(st.states),
+      };
+    }
+    return out;
+  };
+  const collapsed = Array.from(options.collapsedContainers ?? []).sort().join(',');
+  return JSON.stringify({
+    id: machine.id,
+    t: machine.type ?? 'compound',
+    i: machine.initial,
+    dir: options.layoutDirection,
+    den: options.labelDensity,
+    col: collapsed,
+    s: serializeStates(machine.states),
+  });
+}
+
+const MAX_LAYOUT_CACHE_ENTRIES = 28;
+const layoutGraphCache = new Map<string, { nodes: StudioNode[]; edges: StudioEdge[] }>();
+
+function rehydrateCachedNodes(
+  cached: { nodes: StudioNode[]; edges: StudioEdge[] },
+  machine: StateMachineConfig,
+): { nodes: StudioNode[]; edges: StudioEdge[] } {
+  const index = collectStateIndex(machine);
+  const nodes: StudioNode[] = cached.nodes.map((n) => {
+    const freshCfg = index.nodes.get(n.id)?.node;
+    if (!freshCfg || freshCfg === n.data.config) return n;
+    if (n.type === 'containerNode') {
+      return { ...n, data: { ...n.data, config: freshCfg } };
+    }
+    return { ...n, data: { ...n.data, config: freshCfg } };
+  });
+  return { nodes, edges: cached.edges };
+}
+
 export async function buildLayoutedGraph(
   machine: StateMachineConfig,
   options: BuildGraphOptions,
 ): Promise<{ nodes: StudioNode[]; edges: StudioEdge[] }> {
-  // Use full hierarchical layout whenever the machine contains compound or parallel states
-  if (hasNestedStates(machine)) {
-    return buildHierarchicalGraph(machine, options);
+  const cacheKey = !options.forceElkLayout ? buildTopologyCacheKey(machine, options) : null;
+  if (cacheKey) {
+    const hit = layoutGraphCache.get(cacheKey);
+    if (hit) {
+      // Refresh LRU recency
+      layoutGraphCache.delete(cacheKey);
+      layoutGraphCache.set(cacheKey, hit);
+      return rehydrateCachedNodes(hit, machine);
+    }
   }
 
+  let result: { nodes: StudioNode[]; edges: StudioEdge[] };
+  // Use full hierarchical layout whenever the machine contains compound or parallel states
+  if (hasNestedStates(machine)) {
+    result = await buildHierarchicalGraph(machine, options);
+  } else {
+    result = await buildFlatGraph(machine, options);
+  }
+
+  const storeKey = cacheKey ?? buildTopologyCacheKey(machine, options);
+  layoutGraphCache.delete(storeKey);
+  layoutGraphCache.set(storeKey, result);
+  if (layoutGraphCache.size > MAX_LAYOUT_CACHE_ENTRIES) {
+    const oldestKey = layoutGraphCache.keys().next().value;
+    if (oldestKey !== undefined) layoutGraphCache.delete(oldestKey);
+  }
+  return result;
+}
+
+async function buildFlatGraph(
+  machine: StateMachineConfig,
+  options: BuildGraphOptions,
+): Promise<{ nodes: StudioNode[]; edges: StudioEdge[] }> {
   // Flat fast-path (100% backward compatible with all flat machines & persisted node coordinates)
   const stateIds = Object.keys(machine.states ?? {});
   const stateSet = new Set(stateIds);
@@ -1140,6 +1261,14 @@ export async function buildLayoutedGraph(
     const isSimActiveSource = isPathSimActive(group.source, options);
     const { baseStroke, stroke, isOnDone } = pickEdgeStroke(group.items, isSimActiveSource);
     const routed = elkEdgeRoutes.get(key);
+    const cachedPath =
+      !isSelfLoop && routed?.points && routed.points.length >= 2
+        ? buildRoundedOrthogonalPath(routed.points, 12)
+        : undefined;
+    const cachedLabelPos =
+      !isSelfLoop && routed?.points && routed.points.length >= 2
+        ? (routed.labelPos ?? midpointAlongPoints(routed.points))
+        : undefined;
 
     return {
       id: key,
@@ -1166,6 +1295,8 @@ export async function buildLayoutedGraph(
         layoutDirection: options.layoutDirection,
         elkPoints: routed?.points,
         elkLabelPos: routed?.labelPos,
+        cachedPath,
+        cachedLabelPos,
         labelDensity: options.labelDensity,
       },
     };

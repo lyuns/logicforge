@@ -26,6 +26,36 @@ const REGION_DOT_COLORS = [
   'bg-indigo-500',
 ];
 
+function areContainerNodePropsEqual(
+  prev: Readonly<NodeProps<StudioContainerNode>>,
+  next: Readonly<NodeProps<StudioContainerNode>>,
+): boolean {
+  if (prev.selected !== next.selected || prev.id !== next.id) return false;
+  const pd = prev.data;
+  const nd = next.data;
+  if (pd === nd) return true;
+  return (
+    pd.statePath === nd.statePath &&
+    pd.label === nd.label &&
+    pd.config === nd.config &&
+    pd.containerKind === nd.containerKind &&
+    pd.isInitial === nd.isInitial &&
+    pd.isSimActive === nd.isSimActive &&
+    pd.isSimVisited === nd.isSimVisited &&
+    pd.isCollapsed === nd.isCollapsed &&
+    pd.isRegionDone === nd.isRegionDone &&
+    pd.childCount === nd.childCount &&
+    pd.regionCount === nd.regionCount &&
+    pd.width === nd.width &&
+    pd.height === nd.height &&
+    pd.layoutDirection === nd.layoutDirection &&
+    pd.isDimmed === nd.isDimmed &&
+    pd.isSimulateMode === nd.isSimulateMode &&
+    pd.issues.length === nd.issues.length &&
+    (pd.issues.length === 0 || pd.issues === nd.issues)
+  );
+}
+
 export const ContainerNode = memo(function ContainerNode({
   data,
   selected,
@@ -101,7 +131,7 @@ export const ContainerNode = memo(function ContainerNode({
     <div
       style={{ width, height }}
       title={config.description || statePath}
-      className={`group relative cursor-grab rounded-2xl border-[1.5px] active:cursor-grabbing ${borderStyle} transition-all duration-150 ${frameClass} ${
+      className={`group relative cursor-grab rounded-2xl border-[1.5px] active:cursor-grabbing ${borderStyle} transition-opacity duration-150 ${frameClass} ${
         isDimmed ? 'opacity-30' : 'opacity-100'
       }`}
     >
@@ -323,4 +353,4 @@ export const ContainerNode = memo(function ContainerNode({
       />
     </div>
   );
-});
+}, areContainerNodePropsEqual);
