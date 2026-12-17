@@ -1225,6 +1225,7 @@ export function App() {
                 onSimToggleGuard={handleSimToggleGuard}
                 onSimSendEvent={handleSimSendEvent}
                 onSimStartFrom={handleSimStartFrom}
+                onEnterSimulateMode={() => setRightTab('simulate')}
                 onSimStepBack={handleSimStepBack}
                 onSimStepForward={handleSimStepForward}
                 onSimReset={handleSimReset}

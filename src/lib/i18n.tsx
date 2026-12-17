@@ -209,6 +209,10 @@ export interface Translations {
   simOnDoneBanner: (container: string, target: string) => string;
   dockFocusAllRegionsBtn: string;
   dockFocusThisRegionTooltip: string;
+  simFromSelectedBtn: string;
+  simFromSelectedTooltip: string;
+  simNextUnfinishedRegion: string;
+  dockResizeTooltip: string;
   containerExpandTooltip: string;
   containerCollapseTooltip: string;
   containerParallelSummary: (regions: number, states: number) => string;
@@ -507,6 +511,10 @@ const ZH_CN: Translations = {
   simOnDoneBanner: (container, target) => `⚡ onDone 汇合触发：${container} 全部区域完成 → ${target}`,
   dockFocusAllRegionsBtn: '全部区域',
   dockFocusThisRegionTooltip: '放大定位到此区域',
+  simFromSelectedBtn: '从此节点仿真',
+  simFromSelectedTooltip: '以当前选中节点为起点启动仿真推演',
+  simNextUnfinishedRegion: '切到下一个未完成区域',
+  dockResizeTooltip: '上下拖拽调整底部面板高度（双击重置默认高度）',
   containerExpandTooltip: '展开容器内的子状态',
   containerCollapseTooltip: '折叠容器以保持大图简洁',
   containerParallelSummary: (regions, states) => `并行容器：${regions} 个并发区域，共 ${states} 个子状态`,
@@ -850,6 +858,10 @@ const YUE: Translations = {
   simOnDoneBanner: (container, target) => `⚡ onDone 匯合觸發：${container} 所有區域完成 → ${target}`,
   dockFocusAllRegionsBtn: '全部區域',
   dockFocusThisRegionTooltip: '放大定位去呢個區域',
+  simFromSelectedBtn: '由呢個節點仿真',
+  simFromSelectedTooltip: '以而家揀定嘅節點做起點開始仿真推演',
+  simNextUnfinishedRegion: '去下一個未完成區域',
+  dockResizeTooltip: '上下拉動調校底部面板高度（撳兩下還原預設高度）',
   containerExpandTooltip: '展開容器入面嘅子狀態',
   containerCollapseTooltip: '摺疊容器等大圖更清晰',
   containerParallelSummary: (regions, states) => `並行容器：${regions} 個並發區域，共 ${states} 個子狀態`,
@@ -1193,6 +1205,10 @@ const EN: Translations = {
   simOnDoneBanner: (container, target) => `⚡ onDone joined: all regions in ${container} finished → ${target}`,
   dockFocusAllRegionsBtn: 'All Regions',
   dockFocusThisRegionTooltip: 'Zoom to this region',
+  simFromSelectedBtn: 'Simulate Here',
+  simFromSelectedTooltip: 'Start simulation from this selected state',
+  simNextUnfinishedRegion: 'Next unfinished region',
+  dockResizeTooltip: 'Drag up/down to resize bottom panel (double-click to reset)',
   containerExpandTooltip: 'Expand nested child states',
   containerCollapseTooltip: 'Collapse container for compact overview',
   containerParallelSummary: (regions, states) => `Parallel container: ${regions} concurrent regions, ${states} states`,
