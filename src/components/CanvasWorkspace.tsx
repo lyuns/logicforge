@@ -261,8 +261,37 @@ function CanvasInner({
   onChangeMachineRef.current = onChangeMachine;
   const layoutSeqRef = useRef(0);
   const needsFitRef = useRef(true);
+  const prevIdeaIdRef = useRef<string>(ideaId);
+  const prevModeIdeaIdRef = useRef<string>(ideaId);
+  const prevAutoFollowIdeaRef = useRef<string>(ideaId);
   const prevMachineKeyRef = useRef<string>('');
   const prevSimulateModeRef = useRef(isSimulateMode);
+  const pendingRestoreViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const ideaUiStateRef = useRef<
+    Map<
+      string,
+      {
+        activeRegionPath: string | null;
+        selectedStateId: string | null;
+        dockTab: DockTab;
+        dockOpen: boolean;
+        dockCollapsed: boolean;
+        collapsedContainers: Set<string>;
+        layoutDirection: LayoutDirection;
+        viewport: { x: number; y: number; zoom: number } | null;
+      }
+    >
+  >(new Map());
+  const dockTabRef = useRef(dockTab);
+  dockTabRef.current = dockTab;
+  const dockOpenRef = useRef(dockOpen);
+  dockOpenRef.current = dockOpen;
+  const dockCollapsedRef = useRef(dockCollapsed);
+  dockCollapsedRef.current = dockCollapsed;
+  const collapsedContainersRef = useRef(collapsedContainers);
+  collapsedContainersRef.current = collapsedContainers;
+  const layoutDirectionRef = useRef(layoutDirection);
+  layoutDirectionRef.current = layoutDirection;
   const skipCameraForStateRef = useRef<string | null>(null);
   const lastFollowedSimStateRef = useRef<string | null>(null);
   const prevSimLeafPathsRef = useRef<string[]>([]);
@@ -446,6 +475,8 @@ function CanvasInner({
 
   const primarySimFocusPathRef = useRef(primarySimFocusPath);
   primarySimFocusPathRef.current = primarySimFocusPath;
+  const simCameraKeyRef = useRef(simCameraKey);
+  simCameraKeyRef.current = simCameraKey;
   const simActiveLeafPathsRef = useRef(simActiveLeafPaths);
   simActiveLeafPathsRef.current = simActiveLeafPaths;
   const simActivePathsRef = useRef(simActivePaths);
@@ -929,7 +960,14 @@ function CanvasInner({
         onChangeMachineRef.current(next);
       }
 
-      if (shouldFit || needsFitRef.current) {
+      if (pendingRestoreViewportRef.current) {
+        const savedVp = pendingRestoreViewportRef.current;
+        pendingRestoreViewportRef.current = null;
+        needsFitRef.current = false;
+        requestAnimationFrame(() => {
+          void setViewport(savedVp, { duration: 180 });
+        });
+      } else if (shouldFit || needsFitRef.current) {
         needsFitRef.current = false;
         requestAnimationFrame(() => {
           if (isSimulateModeRef.current && simActiveLeafPathsRef.current.length > 0) {
@@ -940,29 +978,79 @@ function CanvasInner({
         });
       }
     },
-    [machine, collapsedContainers, labelDensity, setNodes, setEdges, focusActiveSimulationView],
+    [machine, collapsedContainers, labelDensity, setNodes, setEdges, setViewport, focusActiveSimulationView],
   );
 
+  // Per-idea isolated canvas state (region selection, selected node, dock state, collapsed containers, direction, viewport)
   useEffect(() => {
-    const key = `${machine.id}::${layoutDirection}`;
-    if (prevMachineKeyRef.current !== key) {
-      prevMachineKeyRef.current = key;
-      needsFitRef.current = true;
-      setSelectedStateId(null);
+    const prevIdea = prevIdeaIdRef.current;
+    if (prevIdea !== ideaId) {
+      // Save outgoing idea's complete canvas UI state & viewport
+      ideaUiStateRef.current.set(prevIdea, {
+        activeRegionPath: activeSimRegionPathRef.current,
+        selectedStateId: selectedStateIdRef.current,
+        dockTab: dockTabRef.current,
+        dockOpen: dockOpenRef.current,
+        dockCollapsed: dockCollapsedRef.current,
+        collapsedContainers: new Set(collapsedContainersRef.current),
+        layoutDirection: layoutDirectionRef.current,
+        viewport: getViewport(),
+      });
+      prevIdeaIdRef.current = ideaId;
+      prevModeIdeaIdRef.current = ideaId;
+      prevSimulateModeRef.current = isSimulateModeRef.current;
+
+      const restored = ideaUiStateRef.current.get(ideaId);
       setSelectedEdge(null);
       setEditTarget(null);
-      setCollapsedContainers(new Set());
       setNavHistoryBack([]);
       setNavHistoryForward([]);
-      activeSimRegionPathRef.current = null;
-      setActiveSimRegionPath(null);
+      setAutoPlaying(false);
+      setHoveredSimPreview(null);
       clearHoverFocusImmediate();
+      skipCameraForStateRef.current = null;
+      lastFollowedSimStateRef.current = isSimulateModeRef.current ? simCameraKeyRef.current : null;
+
+      if (restored) {
+        activeSimRegionPathRef.current = restored.activeRegionPath;
+        setActiveSimRegionPath(restored.activeRegionPath);
+        setSelectedStateId(restored.selectedStateId);
+        setDockTab(restored.dockTab);
+        setDockOpen(restored.dockOpen);
+        setDockCollapsed(restored.dockCollapsed);
+        setCollapsedContainers(new Set(restored.collapsedContainers));
+        setLayoutDirection(restored.layoutDirection);
+        pendingRestoreViewportRef.current = restored.viewport;
+        needsFitRef.current = false;
+      } else {
+        activeSimRegionPathRef.current = null;
+        setActiveSimRegionPath(null);
+        setSelectedStateId(null);
+        setDockTab(isSimulateModeRef.current ? 'simulate' : 'health');
+        setDockOpen(isSimulateModeRef.current);
+        setDockCollapsed(false);
+        setCollapsedContainers(new Set());
+        pendingRestoreViewportRef.current = null;
+        needsFitRef.current = true;
+      }
+      prevMachineKeyRef.current = `${ideaId}::${machine.id}::${restored?.layoutDirection ?? layoutDirectionRef.current}`;
+    } else {
+      const key = `${ideaId}::${machine.id}::${layoutDirection}`;
+      if (prevMachineKeyRef.current !== key) {
+        prevMachineKeyRef.current = key;
+        needsFitRef.current = true;
+      }
     }
     void runLayout(layoutDirection, false, false);
-  }, [runLayout, layoutDirection, machine.id, clearHoverFocusImmediate]);
+  }, [ideaId, runLayout, layoutDirection, machine.id, getViewport, clearHoverFocusImmediate]);
 
-  // Manage mode boundary & viewport preservation cleanly when toggling Design <-> Simulate Mode
+  // Manage mode boundary & viewport preservation cleanly when toggling Design <-> Simulate Mode (within the SAME idea!)
   useEffect(() => {
+    if (prevModeIdeaIdRef.current !== ideaId) {
+      prevModeIdeaIdRef.current = ideaId;
+      prevSimulateModeRef.current = isSimulateMode;
+      return;
+    }
     const prev = prevSimulateModeRef.current;
     prevSimulateModeRef.current = isSimulateMode;
     if (isSimulateMode && !prev) {
@@ -1028,6 +1116,12 @@ function CanvasInner({
     const prevLeaves = prevSimLeafPathsRef.current;
     prevSimLeafPathsRef.current = simActiveLeafPaths;
 
+    // Never treat switching between ideas as an intra-idea simulation transition!
+    if (prevAutoFollowIdeaRef.current !== ideaId) {
+      prevAutoFollowIdeaRef.current = ideaId;
+      return;
+    }
+
     if (!isSimulateMode || !simCameraKey || !hasLayoutNodes) return;
 
     // Explicit "Simulate from Selected Node" target takes precedence once
@@ -1086,6 +1180,7 @@ function CanvasInner({
     }, 90);
     return () => clearTimeout(timer);
   }, [
+    ideaId,
     isSimulateMode,
     simCameraKey,
     isMultiRegionActive,
@@ -2453,7 +2548,7 @@ function CanvasInner({
     return health.issues.filter((i) => i.stateId === selectedStateId);
   }, [selectedStateId, health]);
 
-  // Resolve the currently focused parallel region tab (auto-defaults to first unfinished or first lane)
+  // Resolve the currently focused parallel region (auto-defaults to first unfinished or first lane)
   const activeSimLane = useMemo(() => {
     const lanes = parallelSimView.lanes;
     if (lanes.length === 0) return null;
@@ -2463,6 +2558,74 @@ function CanvasInner({
     }
     return lanes.find((l) => !l.isFinal) ?? lanes[0]!;
   }, [parallelSimView.lanes, activeSimRegionPath]);
+
+  // Static list of ALL parallel regions in this machine (always available in Design Mode, Simulate Mode, Inspect & Health tabs!)
+  const allRegions = useMemo(() => {
+    const list: Array<{
+      regionPath: string;
+      regionName: string;
+      accentIndex: number;
+      initialLeafPath: string | null;
+      initialLeafName: string | null;
+    }> = [];
+    const perParentCount = new Map<string, number>();
+    for (const path of stateIndex.paths) {
+      const info = stateIndex.nodes.get(path);
+      if (!info?.isRegion) continue;
+      const parentKey = info.parent ?? '__root__';
+      const idx = perParentCount.get(parentKey) ?? 0;
+      perParentCount.set(parentKey, idx + 1);
+
+      let initPath: string | null = info.path;
+      let currNode: StateNodeConfig | null = info.node;
+      let depth = 0;
+      while (currNode?.initial && currNode.states?.[currNode.initial] && depth < 16) {
+        initPath = `${initPath}.${currNode.initial}`;
+        currNode = currNode.states[currNode.initial] ?? null;
+        depth += 1;
+      }
+
+      list.push({
+        regionPath: info.path,
+        regionName: info.key,
+        accentIndex: idx,
+        initialLeafPath: initPath !== info.path ? initPath : null,
+        initialLeafName: initPath !== info.path ? shortStateName(initPath) : null,
+      });
+    }
+    return list;
+  }, [stateIndex]);
+
+  const activeViewedRegion = useMemo(() => {
+    if (allRegions.length === 0) return null;
+    if (activeSimRegionPath) {
+      const match = allRegions.find((r) => r.regionPath === activeSimRegionPath);
+      if (match) return match;
+    }
+    if (activeSimLane) {
+      const match = allRegions.find((r) => r.regionPath === activeSimLane.regionPath);
+      if (match) return match;
+    }
+    return allRegions[0]!;
+  }, [allRegions, activeSimRegionPath, activeSimLane]);
+
+  const handleSelectPersistentRegion = useCallback(
+    (nextRegionPath: string) => {
+      activeSimRegionPathRef.current = nextRegionPath;
+      setActiveSimRegionPath(nextRegionPath);
+
+      // In Simulate Mode, jump straight to that region's active leaf; in Design Mode, jump to its initial state (or region container)
+      const simLane = parallelSimView.lanes.find((l) => l.regionPath === nextRegionPath);
+      if (isSimulateMode && simLane) {
+        panNodeToUpperThirdKeepingZoom(simLane.leafPath, nodesRef.current, 320);
+        return;
+      }
+      const reg = allRegions.find((r) => r.regionPath === nextRegionPath);
+      const focusTarget = reg?.initialLeafPath ?? nextRegionPath;
+      panNodeToUpperThirdKeepingZoom(focusTarget, nodesRef.current, 320);
+    },
+    [parallelSimView.lanes, isSimulateMode, allRegions, panNodeToUpperThirdKeepingZoom],
+  );
 
   // Determine whether Bottom Dock is visible, which tab is active, and which node the persistent AI bar targets
   const hasInspectSelection = Boolean((selectedStateId && selectedNodeConfig) || liveSelectedEdge?.data);
@@ -2584,30 +2747,111 @@ function CanvasInner({
           </button>
         </div>
 
-        {/* Health Score Pill */}
-        {health && (
-          <button
-            type="button"
-            onClick={handleToggleHealthDock}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-              health.status === 'critical'
-                ? 'border-rose-500/40 bg-rose-50/95 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/90 dark:text-rose-300 dark:hover:bg-rose-900/80'
-                : health.status === 'warning'
-                  ? 'border-amber-500/40 bg-amber-50/95 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/90 dark:text-amber-300 dark:hover:bg-amber-900/80'
-                  : 'border-emerald-500/40 bg-emerald-50/95 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/90 dark:text-emerald-300 dark:hover:bg-emerald-900/80'
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" />
-            <span className="font-mono font-semibold">{t.healthPill(health.score)}</span>
-            {issueCounts.errors > 0 && <span>{t.healthErrors(issueCounts.errors)}</span>}
-            {issueCounts.warnings > 0 && <span>{t.healthWarnings(issueCounts.warnings)}</span>}
-            {isHealthTabActive ? (
-              <ChevronDown className="h-3.5 w-3.5 opacity-70" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5 opacity-70" />
-            )}
-          </button>
-        )}
+        {/* Right Group of Canvas Toolbar: Always-Visible Region Switcher (whenever machine has regions!) + Health Pill */}
+        <div className="flex flex-wrap items-center gap-2">
+          {allRegions.length > 0 && activeViewedRegion && (() => {
+            const viewedLane = parallelSimView.lanes.find(
+              (l) => l.regionPath === activeViewedRegion.regionPath,
+            );
+            const activeIdx = Math.max(
+              0,
+              allRegions.findIndex((r) => r.regionPath === activeViewedRegion.regionPath),
+            );
+            const dotCls =
+              REGION_DOT_COLORS[activeViewedRegion.accentIndex % REGION_DOT_COLORS.length]!;
+            const locateTarget =
+              (isSimulateMode && viewedLane ? viewedLane.leafPath : null) ??
+              activeViewedRegion.initialLeafPath ??
+              activeViewedRegion.regionPath;
+
+            return (
+              <div
+                data-testid="persistent-region-bar"
+                className="flex flex-nowrap items-center gap-1.5 rounded-lg border border-slate-200/90 bg-slate-50/90 px-2 py-0.5 dark:border-slate-700/80 dark:bg-slate-900/90"
+              >
+                <span className={`h-2 w-2 shrink-0 rounded-full ${dotCls}`} aria-hidden="true" />
+                <label
+                  htmlFor="sim-region-select"
+                  className="hidden shrink-0 whitespace-nowrap text-[11px] font-medium text-slate-500 dark:text-slate-400 xl:inline"
+                >
+                  {t.simRegionSelectLabel}
+                </label>
+                <div className="relative flex min-w-0 items-center">
+                  <select
+                    id="sim-region-select"
+                    data-testid="sim-region-select"
+                    aria-label={t.simRegionSelectLabel}
+                    value={activeViewedRegion.regionPath}
+                    onChange={(e) => handleSelectPersistentRegion(e.target.value)}
+                    className={`max-w-[220px] cursor-pointer appearance-none truncate rounded-md border py-0.5 pl-2 pr-6 font-mono text-[11.5px] font-semibold outline-none transition ${
+                      viewedLane?.isFinal
+                        ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-800 focus:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-200'
+                        : 'border-cyan-500/35 bg-white text-slate-900 focus:border-cyan-500 dark:bg-slate-950 dark:text-white'
+                    }`}
+                  >
+                    {allRegions.map((reg) => {
+                      const lane = parallelSimView.lanes.find((l) => l.regionPath === reg.regionPath);
+                      let text = reg.regionName;
+                      if (isSimulateMode && lane) {
+                        const isAtInit = !lane.isFinal && lane.regionNode?.initial === lane.leafName;
+                        const prefix = lane.isFinal ? '✓ ' : isAtInit ? '▶ ' : '● ';
+                        text = `${prefix}${reg.regionName} · ${lane.leafName}`;
+                      } else if (reg.initialLeafName) {
+                        text = `${reg.regionName} · ▶ ${reg.initialLeafName}`;
+                      }
+                      return (
+                        <option
+                          key={reg.regionPath}
+                          value={reg.regionPath}
+                          className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
+                        >
+                          {text}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-1.5 h-3 w-3 text-slate-500 dark:text-slate-400" />
+                </div>
+                <span className="shrink-0 whitespace-nowrap rounded bg-slate-200/70 px-1 py-0.2 font-mono text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  {activeIdx + 1}/{allRegions.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => focusNodeUpperThird(locateTarget, nodes, 320)}
+                  title={t.dockFocusThisRegionTooltip}
+                  className="inline-flex shrink-0 items-center rounded p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                >
+                  <LocateFixed className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })()}
+
+          {/* Health Score Pill */}
+          {health && (
+            <button
+              type="button"
+              onClick={handleToggleHealthDock}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                health.status === 'critical'
+                  ? 'border-rose-500/40 bg-rose-50/95 text-rose-700 hover:bg-rose-100 dark:bg-rose-950/90 dark:text-rose-300 dark:hover:bg-rose-900/80'
+                  : health.status === 'warning'
+                    ? 'border-amber-500/40 bg-amber-50/95 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/90 dark:text-amber-300 dark:hover:bg-amber-900/80'
+                    : 'border-emerald-500/40 bg-emerald-50/95 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/90 dark:text-emerald-300 dark:hover:bg-emerald-900/80'
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" />
+              <span className="font-mono font-semibold">{t.healthPill(health.score)}</span>
+              {issueCounts.errors > 0 && <span>{t.healthErrors(issueCounts.errors)}</span>}
+              {issueCounts.warnings > 0 && <span>{t.healthWarnings(issueCounts.warnings)}</span>}
+              {isHealthTabActive ? (
+                <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+              ) : (
+                <ChevronUp className="h-3.5 w-3.5 opacity-70" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Add State Popover */}
@@ -3445,126 +3689,9 @@ function CanvasInner({
               {/* TAB 1: SIMULATION CONTROL & FULL STATE DESCRIPTION */}
               {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
                 isMultiRegionActive && !simDone && activeSimLane ? (
-                  /* PARALLEL MULTI-REGION CONSOLE (Fixed card headers, generous height, downstream decision actions always front-and-center!) */
+                  /* PARALLEL MULTI-REGION CONSOLE (Region switcher is permanently docked in top canvas toolbar — full body height goes to Description + Next-Step Actions!) */
                   <div className="flex min-h-0 flex-1 flex-col gap-2">
-                    {/* Row 1: Single-Line Region Dropdown Selector (never wraps, auto-syncs with canvas selection!) + Locate Current */}
-                    {(() => {
-                      const activeDotCls =
-                        REGION_DOT_COLORS[activeSimLane.accentIndex % REGION_DOT_COLORS.length]!;
-                      const activeLaneIdx = Math.max(
-                        0,
-                        parallelSimView.lanes.findIndex(
-                          (l) => l.regionPath === activeSimLane.regionPath,
-                        ),
-                      );
-                      return (
-                        <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2.5">
-                          <div className="flex min-w-0 flex-1 items-center gap-2">
-                            <span
-                              className={`h-2.5 w-2.5 shrink-0 rounded-full ${activeDotCls}`}
-                              aria-hidden="true"
-                            />
-                            <label
-                              htmlFor="sim-region-select"
-                              className="hidden shrink-0 whitespace-nowrap text-[11px] font-medium text-slate-500 dark:text-slate-400 sm:inline"
-                            >
-                              {t.simRegionSelectLabel}
-                            </label>
-                            <div className="relative flex min-w-0 max-w-[360px] flex-1 items-center">
-                              <select
-                                id="sim-region-select"
-                                data-testid="sim-region-select"
-                                aria-label={t.simRegionSelectLabel}
-                                value={activeSimLane.regionPath}
-                                onChange={(e) => {
-                                  const nextRegionPath = e.target.value;
-                                  activeSimRegionPathRef.current = nextRegionPath;
-                                  setActiveSimRegionPath(nextRegionPath);
-                                  const chosenLane = parallelSimView.lanes.find(
-                                    (l) => l.regionPath === nextRegionPath,
-                                  );
-                                  if (chosenLane) {
-                                    panNodeToUpperThirdKeepingZoom(
-                                      chosenLane.leafPath,
-                                      nodesRef.current,
-                                      320,
-                                    );
-                                  }
-                                }}
-                                className={`w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg border py-1 pl-2.5 pr-7 font-mono text-[11.5px] font-semibold outline-none transition ${
-                                  activeSimLane.isFinal
-                                    ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-800 focus:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-200'
-                                    : 'border-cyan-500/45 bg-cyan-500/[0.08] text-slate-900 focus:border-cyan-500 dark:bg-cyan-950/45 dark:text-white'
-                                }`}
-                              >
-                                {parallelSimView.lanes.map((lane) => {
-                                  const isAtInit =
-                                    !lane.isFinal && lane.regionNode?.initial === lane.leafName;
-                                  const prefix = lane.isFinal ? '✓ ' : isAtInit ? '▶ ' : '● ';
-                                  return (
-                                    <option
-                                      key={lane.regionPath}
-                                      value={lane.regionPath}
-                                      className="bg-white text-slate-900 dark:bg-slate-900 dark:text-slate-100"
-                                    >
-                                      {`${prefix}${lane.regionName} · ${lane.leafName}`}
-                                    </option>
-                                  );
-                                })}
-                              </select>
-                              <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-                            </div>
-                            <span className="shrink-0 whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                              {activeLaneIdx + 1}/{parallelSimView.lanes.length}
-                            </span>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            <div
-                              title={
-                                simLogs.length === 0
-                                  ? t.simParallelStartHint(parallelSimView.lanes.length)
-                                  : t.simJoinProgress(
-                                      parallelSimView.doneRegionPaths.size,
-                                      parallelSimView.lanes.length,
-                                      parallelSimView.onDoneTarget,
-                                    )
-                              }
-                              className="hidden items-center gap-2 whitespace-nowrap md:flex"
-                            >
-                              <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                                <div
-                                  className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                                  style={{
-                                    width: `${Math.round(
-                                      (parallelSimView.doneRegionPaths.size /
-                                        Math.max(1, parallelSimView.lanes.length)) *
-                                        100,
-                                    )}%`,
-                                  }}
-                                />
-                              </div>
-                              {parallelSimView.onDoneTarget && (
-                                <span className="font-mono text-[10.5px] text-violet-600 dark:text-violet-300">
-                                  onDone → {parallelSimView.onDoneTarget}
-                                </span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => focusNodeUpperThird(activeSimLane.leafPath, nodes, 320)}
-                              title={t.dockFocusThisRegionTooltip}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
-                            >
-                              <LocateFixed className="h-3 w-3" />
-                              {t.dockFocusNodeBtn}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Row 2: ALWAYS 2-Column Side-by-Side Decision Stage (Fixed-Header Cards, never stacks or clips downstream buttons!) */}
+                    {/* ALWAYS 2-Column Side-by-Side Decision Stage (Fixed-Header Cards, never stacks or clips downstream buttons!) */}
                     {(() => {
                       const lane = activeSimLane;
                       const cap = formatCapacity(lane.regionNode?.meta?.capacity);
@@ -3609,12 +3736,22 @@ function CanvasInner({
                                   </span>
                                 )}
                               </div>
-                              {cap && (
-                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                                  <Gauge className="h-2.5 w-2.5" />
-                                  {cap}
-                                </span>
-                              )}
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                {cap && (
+                                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                    <Gauge className="h-2.5 w-2.5" />
+                                    {cap}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => focusNodeUpperThird(lane.leafPath, nodes, 320)}
+                                  title={t.dockFocusThisRegionTooltip}
+                                  className="inline-flex shrink-0 items-center rounded p-1 text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                                >
+                                  <LocateFixed className="h-3 w-3" />
+                                </button>
+                              </div>
                             </div>
 
                             <div
@@ -3635,9 +3772,23 @@ function CanvasInner({
                                 <Play className="h-3 w-3 fill-current text-emerald-500" />
                                 <span>{t.simNextActionsTitle}</span>
                               </span>
-                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                                {t.simBranchesCount(lane.events.length)}
-                              </span>
+                              <div className="flex shrink-0 items-center gap-2">
+                                {parallelSimView.onDoneTarget && (
+                                  <span
+                                    title={t.simJoinProgress(
+                                      parallelSimView.doneRegionPaths.size,
+                                      parallelSimView.lanes.length,
+                                      parallelSimView.onDoneTarget,
+                                    )}
+                                    className="hidden font-mono text-[10px] text-violet-600 dark:text-violet-300 md:inline"
+                                  >
+                                    onDone → {parallelSimView.onDoneTarget}
+                                  </span>
+                                )}
+                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                  {t.simBranchesCount(lane.events.length)}
+                                </span>
+                              </div>
                             </div>
 
                             <div

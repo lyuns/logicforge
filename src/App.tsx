@@ -101,6 +101,7 @@ interface HistoryState {
 
 type HistoryAction =
   | { type: 'RESET'; snapshot: EditorSnapshot | null }
+  | { type: 'RESTORE_STATE'; state: HistoryState }
   | { type: 'COMMIT'; snapshot: EditorSnapshot }
   | { type: 'UNDO' }
   | { type: 'REDO' };
@@ -112,6 +113,12 @@ function historyReducer(state: HistoryState, action: HistoryAction): HistoryStat
         past: [],
         present: action.snapshot ? structuredClone(action.snapshot) : null,
         future: [],
+      };
+    case 'RESTORE_STATE':
+      return {
+        past: action.state.past.map((s) => structuredClone(s)),
+        present: action.state.present ? structuredClone(action.state.present) : null,
+        future: action.state.future.map((s) => structuredClone(s)),
       };
     case 'COMMIT': {
       if (!state.present) {
@@ -190,8 +197,19 @@ export function App() {
   const [navBack, setNavBack] = useState<string[]>([]);
   const [navForward, setNavForward] = useState<string[]>([]);
 
-  // Live XState v5 Sandbox state
+  // Per-idea isolated XState v5 Sandbox instances, mode tabs, and unsaved edit histories
+  // Switching between ideas NEVER wipes another idea's simulation progress, guards, logs, mode, or drafts!
+  const sandboxesByIdeaRef = useRef<Map<string, XStateSandbox>>(new Map());
+  const sandboxConfigByIdeaRef = useRef<Map<string, StateMachineConfig>>(new Map());
+  const rightTabByIdeaRef = useRef<Map<string, RightTab>>(new Map());
+  const draftStateByIdeaRef = useRef<
+    Map<string, { history: HistoryState; dirty: boolean }>
+  >(new Map());
   const sandboxRef = useRef<XStateSandbox | null>(null);
+  const rightTabRef = useRef<RightTab>(rightTab);
+  rightTabRef.current = rightTab;
+  const dirtyRef = useRef<boolean>(dirty);
+  dirtyRef.current = dirty;
   const [simState, setSimState] = useState('');
   const [simActivePaths, setSimActivePaths] = useState<Set<string>>(new Set());
   const [simActiveLeafPaths, setSimActiveLeafPaths] = useState<string[]>([]);
@@ -290,56 +308,135 @@ export function App() {
     setSimCanStepForward(sb.canStepForward);
   }, []);
 
-  const rebuildSandbox = useCallback(
-    (machine: StateMachineConfig, preserveGuards?: Record<string, boolean>) => {
-      sandboxRef.current?.stop();
+  const rebuildSandboxForIdea = useCallback(
+    (ideaId: string, machine: StateMachineConfig, preserveGuards?: Record<string, boolean>) => {
+      const prev = sandboxesByIdeaRef.current.get(ideaId);
+      prev?.stop();
       const sb = new XStateSandbox(machine, preserveGuards);
-      sandboxRef.current = sb;
-      syncSandboxUI(sb);
+      sandboxesByIdeaRef.current.set(ideaId, sb);
+      sandboxConfigByIdeaRef.current.set(ideaId, machine);
+      if (activeIdRef.current === ideaId || !activeIdRef.current) {
+        sandboxRef.current = sb;
+        syncSandboxUI(sb);
+      }
+      return sb;
     },
     [syncSandboxUI],
   );
 
+  // Keep per-idea rightTab map in sync whenever user switches Design/Simulate/JSON/History/Codegen
   useEffect(() => {
-    if (!draftMachine) return;
-    if (sandboxRef.current && (rightTab === 'simulate' || sandboxRef.current.logs.length > 0)) {
-      sandboxRef.current.syncMachineConfig(draftMachine);
-      syncSandboxUI(sandboxRef.current);
-    } else {
-      rebuildSandbox(draftMachine, sandboxRef.current?.getGuardValues());
+    const currId = activeDoc?.id;
+    if (currId) {
+      rightTabByIdeaRef.current.set(currId, rightTab);
     }
-  }, [draftMachine, rightTab, rebuildSandbox, syncSandboxUI]);
+  }, [activeDoc?.id, rightTab]);
+
+  useEffect(() => {
+    const ideaId = activeDoc?.id;
+    if (!ideaId || !draftMachine) return;
+
+    const existing = sandboxesByIdeaRef.current.get(ideaId);
+    const lastSyncedConfig = sandboxConfigByIdeaRef.current.get(ideaId);
+
+    if (!existing) {
+      rebuildSandboxForIdea(ideaId, draftMachine);
+      return;
+    }
+
+    sandboxRef.current = existing;
+
+    // Only touch the sandbox if this idea's machine config actually changed
+    if (lastSyncedConfig !== draftMachine) {
+      sandboxConfigByIdeaRef.current.set(ideaId, draftMachine);
+      if (rightTab === 'simulate' || existing.logs.length > 0) {
+        existing.syncMachineConfig(draftMachine);
+        syncSandboxUI(existing);
+      } else {
+        rebuildSandboxForIdea(ideaId, draftMachine, existing.getGuardValues());
+      }
+    } else {
+      syncSandboxUI(existing);
+    }
+  }, [activeDoc?.id, draftMachine, rightTab, rebuildSandboxForIdea, syncSandboxUI]);
 
   useEffect(() => {
     return () => {
-      sandboxRef.current?.stop();
+      for (const sb of sandboxesByIdeaRef.current.values()) {
+        sb.stop();
+      }
+      sandboxesByIdeaRef.current.clear();
     };
   }, []);
 
   const loadIdeaById = useCallback(
-    async (id: string, recordNav = false) => {
+    async (id: string, recordNav = false, forceDiscardDraft = false) => {
       const prevId = activeIdRef.current;
-      if (recordNav && prevId && prevId !== id) {
-        setNavBack((b) => [...b.slice(-29), prevId]);
-        setNavForward([]);
+      if (prevId && prevId !== id) {
+        // Persist outgoing idea's mode & unsaved draft/undo stack so returning later restores it 100%
+        rightTabByIdeaRef.current.set(prevId, rightTabRef.current);
+        if (historyRef.current.present) {
+          draftStateByIdeaRef.current.set(prevId, {
+            history: {
+              past: historyRef.current.past.map((s) => structuredClone(s)),
+              present: structuredClone(historyRef.current.present),
+              future: historyRef.current.future.map((s) => structuredClone(s)),
+            },
+            dirty: dirtyRef.current,
+          });
+        }
+        if (recordNav) {
+          setNavBack((b) => [...b.slice(-29), prevId]);
+          setNavForward([]);
+        }
       }
+
+      if (forceDiscardDraft) {
+        draftStateByIdeaRef.current.delete(id);
+      }
+
       const res = await envAdapter.getIdea(id);
+      activeIdRef.current = res.idea.id;
       setActiveDoc(res.idea);
       setBaselineMachine(structuredClone(res.idea.machine));
-      dispatchHistory({
-        type: 'RESET',
-        snapshot: {
-          title: res.idea.title,
-          rawIdea: res.idea.rawIdea,
-          machine: res.idea.machine,
-        },
-      });
+
+      // Restore target idea's independent mode tab (defaults to 'json' on first visit)
+      const savedTab = rightTabByIdeaRef.current.get(id);
+      if (savedTab && savedTab !== rightTabRef.current) {
+        setRightTab(savedTab);
+      } else if (!savedTab && prevId && prevId !== id) {
+        setRightTab('json');
+      }
+
+      // Restore target idea's independent unsaved draft / undo history if present (unless external MCP reload)
+      const cachedDraft = !forceDiscardDraft ? draftStateByIdeaRef.current.get(id) : undefined;
+      if (cachedDraft && cachedDraft.history.present) {
+        dispatchHistory({ type: 'RESTORE_STATE', state: cachedDraft.history });
+        setDirty(cachedDraft.dirty);
+      } else {
+        dispatchHistory({
+          type: 'RESET',
+          snapshot: {
+            title: res.idea.title,
+            rawIdea: res.idea.rawIdea,
+            machine: res.idea.machine,
+          },
+        });
+        setDirty(false);
+      }
+
+      // Immediately bind target idea's isolated sandbox (preserving its simulation progress, guards & logs!)
+      const existingSb = sandboxesByIdeaRef.current.get(id);
+      if (existingSb) {
+        sandboxRef.current = existingSb;
+        syncSandboxUI(existingSb);
+      }
+
       setHealth(res.health);
-      setDirty(false);
       const snaps = await envAdapter.listSnapshots(id).catch(() => []);
       setSnapshots(snaps);
     },
-    [],
+    [syncSandboxUI],
   );
 
   const refreshList = useCallback(
@@ -431,7 +528,7 @@ export function App() {
               payload.ideaId === activeIdRef.current ||
               payload.lastModifiedBy === 'claude-mcp';
             if (isNewOrActive) {
-              void loadIdeaById(payload.ideaId, false);
+              void loadIdeaById(payload.ideaId, false, true);
             }
           } else if (
             payload.eventType === 'deleted' &&
@@ -708,6 +805,7 @@ export function App() {
       setBaselineMachine(structuredClone(saved.idea.machine));
       setHealth(saved.health);
       setDirty(false);
+      draftStateByIdeaRef.current.delete(saved.idea.id);
       const [list, snaps] = await Promise.all([
         envAdapter.listIdeas(),
         envAdapter.listSnapshots(saved.idea.id).catch(() => []),
@@ -907,6 +1005,11 @@ export function App() {
       // Ignore if already absent
     }
     await envAdapter.deleteIdea(id);
+    sandboxesByIdeaRef.current.get(id)?.stop();
+    sandboxesByIdeaRef.current.delete(id);
+    sandboxConfigByIdeaRef.current.delete(id);
+    rightTabByIdeaRef.current.delete(id);
+    draftStateByIdeaRef.current.delete(id);
     if (backup) {
       setDeletedIdeas((prev) => [...prev.slice(-19), backup!]);
     }
@@ -921,6 +1024,13 @@ export function App() {
   const handleResetDemos = async () => {
     if (!envAdapter.resetDemoTemplates) return;
     await envAdapter.resetDemoTemplates();
+    for (const sb of sandboxesByIdeaRef.current.values()) {
+      sb.stop();
+    }
+    sandboxesByIdeaRef.current.clear();
+    sandboxConfigByIdeaRef.current.clear();
+    rightTabByIdeaRef.current.clear();
+    draftStateByIdeaRef.current.clear();
     await refreshList();
     showToast(t.toastDemosReset, 'success');
   };
@@ -967,8 +1077,8 @@ export function App() {
   );
 
   const handleSimReset = () => {
-    if (!draftMachine) return;
-    rebuildSandbox(draftMachine, sandboxRef.current?.getGuardValues());
+    if (!activeDoc || !draftMachine) return;
+    rebuildSandboxForIdea(activeDoc.id, draftMachine, sandboxRef.current?.getGuardValues());
   };
 
   const isSimulateMode = rightTab === 'simulate';
