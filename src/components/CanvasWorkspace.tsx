@@ -214,8 +214,8 @@ function CanvasInner({
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<StudioEdge | null>(null);
   const [editTarget, setEditTarget] = useState<EditTarget>(null);
-  const [dockTab, setDockTab] = useState<DockTab>('health');
-  const [dockOpen, setDockOpen] = useState(false);
+  const [dockTab, setDockTab] = useState<DockTab>(() => (isSimulateMode ? 'simulate' : 'health'));
+  const [dockOpen, setDockOpen] = useState<boolean>(() => isSimulateMode);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [dockHeight, setDockHeight] = useState<number>(loadInitialDockHeight);
   const [isResizingDock, setIsResizingDock] = useState(false);
@@ -2296,6 +2296,7 @@ function CanvasInner({
             isSimulateMode,
             onToggleCollapse: handleToggleContainerCollapse,
             onRequestEdit: handleRequestEditNode,
+            onStartSimFrom: handleStartSimFromNode,
           },
         };
       }
@@ -2312,6 +2313,7 @@ function CanvasInner({
           isSimulateMode,
           onUpdateAiPrompt: handleUpdateNodeAiPrompt,
           onRequestEdit: handleRequestEditNode,
+          onStartSimFrom: handleStartSimFromNode,
           onSelectNode: selectNodePreservingTab,
         },
       };
@@ -2332,6 +2334,7 @@ function CanvasInner({
     handleToggleContainerCollapse,
     handleUpdateNodeAiPrompt,
     handleRequestEditNode,
+    handleStartSimFromNode,
     selectNodePreservingTab,
   ]);
 
@@ -3235,6 +3238,22 @@ function CanvasInner({
 
             {/* Right: Context Action Buttons + Collapse/Close */}
             <div className="flex shrink-0 items-center gap-1">
+              {/* Always surface "Simulate Here" whenever a node is selected (works across Simulate / Health / Inspect tabs!) */}
+              {selectedStateId &&
+                effectiveDockTab !== 'inspect' &&
+                (!isSimulateMode || !simActivePaths.has(selectedStateId)) && (
+                  <button
+                    type="button"
+                    data-testid="dock-sim-here-btn"
+                    onClick={() => handleStartSimFromNode(selectedStateId)}
+                    title={`${t.simFromSelectedTooltip}: ${selectedStateId}`}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:bg-emerald-500"
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    <span>{t.simFromSelectedBtn}</span>
+                  </button>
+                )}
+
               {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
                 <>
                   {/* Replaced redundant All Regions / Fit All buttons with compact step counter (+ locate for flat mode) */}
@@ -3335,6 +3354,7 @@ function CanvasInner({
                     <>
                       <button
                         type="button"
+                        data-testid="dock-sim-here-btn"
                         onClick={() => handleStartSimFromNode(selectedStateId)}
                         title={t.simFromSelectedTooltip}
                         className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-500"

@@ -1,15 +1,40 @@
-import { ExternalLink, GitBranch, Info, Scale, X } from 'lucide-react';
+import {
+  ArrowUpCircle,
+  CheckCircle2,
+  ExternalLink,
+  GitBranch,
+  Info,
+  Loader2,
+  RefreshCw,
+  Scale,
+  X,
+} from 'lucide-react';
 import { BRAND } from '../lib/brand';
 import { useI18n } from '../lib/i18n';
+import type { UpdateInfo } from '../lib/updater';
 import type { WorkspaceInfo } from '../types';
 
 interface AboutModalProps {
   open: boolean;
   onClose: () => void;
   workspaceInfo: WorkspaceInfo | null;
+  availableUpdate: UpdateInfo | null;
+  checkingUpdate: boolean;
+  upToDateChecked: boolean;
+  onCheckForUpdates: () => void;
+  onOpenUpdateModal: () => void;
 }
 
-export function AboutModal({ open, onClose, workspaceInfo }: AboutModalProps) {
+export function AboutModal({
+  open,
+  onClose,
+  workspaceInfo,
+  availableUpdate,
+  checkingUpdate,
+  upToDateChecked,
+  onCheckForUpdates,
+  onOpenUpdateModal,
+}: AboutModalProps) {
   const { t } = useI18n();
   if (!open) return null;
 
@@ -80,6 +105,50 @@ export function AboutModal({ open, onClose, workspaceInfo }: AboutModalProps) {
                 {t.aboutDataDirEnvHint}
               </div>
             </div>
+          </div>
+
+          {/* Software Update Check Row */}
+          <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+            {availableUpdate?.hasUpdate ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenUpdateModal();
+                }}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                {t.aboutUpdateAvailableBtn(availableUpdate.latestVersion)}
+              </button>
+            ) : (
+              <>
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {checkingUpdate ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-500" />
+                      {t.aboutCheckingUpdate}
+                    </>
+                  ) : upToDateChecked ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                      {t.aboutUpToDate(BRAND.version)}
+                    </>
+                  ) : (
+                    <span>v{BRAND.version}</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={onCheckForUpdates}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                  {t.aboutCheckUpdateBtn}
+                </button>
+              </>
+            )}
           </div>
         </div>
 

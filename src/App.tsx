@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowUpCircle,
   BookOpen,
   Bot,
   Check,
@@ -52,6 +53,16 @@ import { SupportModal } from './components/SupportModal';
 import { McpSetupModal } from './components/McpSetupModal';
 import { PromptGuideModal } from './components/PromptGuideModal';
 import { AboutModal } from './components/AboutModal';
+import { UpdateModal } from './components/UpdateModal';
+import {
+  checkForUpdates,
+  installAndRestartUpdate,
+  loadInitialSessionSnapshot,
+  saveContinuousSession,
+  savePendingUpdateSession,
+  type PendingSessionSnapshot,
+  type UpdateInfo,
+} from './lib/updater';
 
 const THEME_STORAGE_KEY = 'logicforge:theme';
 const ONBOARDING_SEEN_KEY = 'logicforge:onboarding-seen';
@@ -211,7 +222,12 @@ export function App() {
   const [mcpOpen, setMcpOpen] = useState(false);
   const [promptGuideOpen, setPromptGuideOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [upToDateChecked, setUpToDateChecked] = useState(false);
   const onboardingCheckedRef = useRef(false);
+  const sessionRestoredRef = useRef(false);
   const [mcpPulse, setMcpPulse] = useState(false);
   const [copiedAiSync, setCopiedAiSync] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -330,6 +346,14 @@ export function App() {
     async (selectId?: string) => {
       const list = await envAdapter.listIdeas();
       setIdeas(list);
+
+      // Restore previous session (open idea, unsaved draft, mode, panels) on very first startup
+      let restoredSession: ReturnType<typeof loadInitialSessionSnapshot> = null;
+      if (!sessionRestoredRef.current) {
+        sessionRestoredRef.current = true;
+        restoredSession = loadInitialSessionSnapshot();
+      }
+
       if (!onboardingCheckedRef.current) {
         onboardingCheckedRef.current = true;
         let seen = false;
@@ -339,13 +363,20 @@ export function App() {
           seen = false;
         }
         const hasOwnProject = list.some((item) => !BUILTIN_STARTER_IDS.has(item.id));
-        if (!seen && !hasOwnProject) {
+        if (!seen && !hasOwnProject && !restoredSession?.isFromUpdateRestart) {
           setPromptGuideOpen(true);
         }
       }
-      const targetId = selectId ?? activeIdRef.current ?? list[0]?.id ?? null;
-      if (targetId && list.some((i) => i.id === targetId)) {
-        await loadIdeaById(targetId, false);
+
+      const preferredId =
+        selectId ??
+        restoredSession?.snapshot.activeIdeaId ??
+        activeIdRef.current ??
+        list[0]?.id ??
+        null;
+
+      if (preferredId && list.some((i) => i.id === preferredId)) {
+        await loadIdeaById(preferredId, false);
       } else if (list[0]) {
         await loadIdeaById(list[0].id, false);
       } else {
@@ -354,8 +385,30 @@ export function App() {
         dispatchHistory({ type: 'RESET', snapshot: null });
         setHealth(null);
       }
+
+      if (restoredSession) {
+        const snap = restoredSession.snapshot;
+        setView(snap.view);
+        setRightTab(snap.rightTab);
+        setLeftPanelOpen(snap.leftPanelOpen);
+        setRightPanelOpen(snap.rightPanelOpen);
+        if (snap.dirtyDraft && snap.dirtyDraft.id === preferredId) {
+          dispatchHistory({
+            type: 'COMMIT',
+            snapshot: {
+              title: snap.dirtyDraft.title,
+              rawIdea: snap.dirtyDraft.rawIdea,
+              machine: snap.dirtyDraft.machine,
+            },
+          });
+          setDirty(true);
+        }
+        if (restoredSession.isFromUpdateRestart || snap.dirtyDraft) {
+          showToast(t.toastSessionRestored, 'success');
+        }
+      }
     },
-    [loadIdeaById],
+    [loadIdeaById, showToast, t],
   );
 
   // Initial bootstrap + subscribe to Rust `notify` / cross-tab storage file changes
@@ -400,6 +453,89 @@ export function App() {
       unlisten?.();
     };
   }, [refreshList, loadIdeaById, showToast, t]);
+
+  // Build snapshot of current workspace session (open idea, unsaved draft, mode, panels)
+  const buildCurrentSessionSnapshot = useCallback((): PendingSessionSnapshot => {
+    const present = historyRef.current.present;
+    const currentId = activeIdRef.current;
+    return {
+      savedAt: new Date().toISOString(),
+      fromVersion: BRAND.version,
+      activeIdeaId: currentId,
+      view,
+      rightTab,
+      leftPanelOpen,
+      rightPanelOpen,
+      dirtyDraft:
+        dirty && currentId && present
+          ? {
+              id: currentId,
+              title: present.title,
+              rawIdea: present.rawIdea,
+              machine: present.machine,
+            }
+          : undefined,
+    };
+  }, [view, rightTab, leftPanelOpen, rightPanelOpen, dirty]);
+
+  // Continuously persist workspace session (debounced) so even manual updates/restarts keep your work!
+  useEffect(() => {
+    if (!sessionRestoredRef.current) return;
+    const timer = setTimeout(() => {
+      saveContinuousSession(buildCurrentSessionSnapshot());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [buildCurrentSessionSnapshot, activeDoc?.id, draftTitle, draftRawIdea, draftMachine]);
+
+  // Background check for newer GitHub Releases (non-blocking, gentle startup delay + 4h interval)
+  useEffect(() => {
+    let cancelled = false;
+    const runCheck = async () => {
+      const info = await checkForUpdates(BRAND.version);
+      if (!cancelled && info?.hasUpdate) {
+        setAvailableUpdate(info);
+      }
+    };
+    const startupTimer = setTimeout(() => {
+      void runCheck();
+    }, 2200);
+    const periodic = setInterval(() => {
+      void runCheck();
+    }, 4 * 60 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearTimeout(startupTimer);
+      clearInterval(periodic);
+    };
+  }, []);
+
+  const handleManualCheckUpdates = useCallback(async () => {
+    setCheckingUpdate(true);
+    setUpToDateChecked(false);
+    const info = await checkForUpdates(BRAND.version);
+    setCheckingUpdate(false);
+    if (!info) {
+      showToast(t.toastUpdateCheckFailed, 'error');
+      return;
+    }
+    if (info.hasUpdate) {
+      setAvailableUpdate(info);
+      setAboutOpen(false);
+      setUpdateModalOpen(true);
+    } else {
+      setAvailableUpdate(null);
+      setUpToDateChecked(true);
+    }
+  }, [showToast, t]);
+
+  const handleInstallUpdateAndRestart = useCallback(
+    async (info: UpdateInfo) => {
+      // Persist current open idea, unsaved draft, mode & layout right before updating/restarting
+      savePendingUpdateSession(buildCurrentSessionSnapshot());
+      return installAndRestartUpdate(info, envAdapter.mode);
+    },
+    [buildCurrentSessionSnapshot],
+  );
 
   // Live static topology health analysis whenever draftMachine changes
   useEffect(() => {
@@ -1061,8 +1197,21 @@ export function App() {
           </div>
         )}
 
-        {/* Right: AI Onboarding Guide + MCP Sync + Download Desktop App + Language Switcher + Theme + Support */}
+        {/* Right: Update Reminder + AI Onboarding Guide + MCP Sync + Download Desktop App + Language Switcher + Theme + Support */}
         <div className="flex items-center gap-1.5">
+          {availableUpdate?.hasUpdate && (
+            <button
+              type="button"
+              data-testid="update-available-btn"
+              onClick={() => setUpdateModalOpen(true)}
+              title={t.updateBadgeTooltip(availableUpdate.latestVersion)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shadow-xs transition hover:bg-emerald-500/25 dark:border-emerald-400/45 dark:bg-emerald-500/20 dark:text-emerald-200 dark:hover:bg-emerald-500/30"
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5 animate-pulse text-emerald-600 dark:text-emerald-300" />
+              <span>{t.updateBadgeLabel(availableUpdate.latestVersion)}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setPromptGuideOpen(true)}
@@ -1363,6 +1512,18 @@ export function App() {
         open={aboutOpen}
         onClose={() => setAboutOpen(false)}
         workspaceInfo={workspaceInfo}
+        availableUpdate={availableUpdate}
+        checkingUpdate={checkingUpdate}
+        upToDateChecked={upToDateChecked}
+        onCheckForUpdates={() => void handleManualCheckUpdates()}
+        onOpenUpdateModal={() => setUpdateModalOpen(true)}
+      />
+      <UpdateModal
+        open={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        update={availableUpdate}
+        mode={envAdapter.mode}
+        onInstallAndRestart={handleInstallUpdateAndRestart}
       />
     </div>
   );

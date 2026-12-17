@@ -28,6 +28,12 @@ pub struct WorkspaceInfo {
     pub mcp_binary_hint: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct InstallUpdateResult {
+    pub status: String,
+    pub message: String,
+}
+
 /// Seeds one clean starter state machine when `~/.logicforge/ideas` is empty on first launch.
 fn ensure_starter_idea(store: &IdeaStore) {
     if let Ok(existing) = store.list_ideas() {
@@ -289,6 +295,266 @@ fn restore_snapshot(
     Ok(IdeaWithHealth { idea: doc, health })
 }
 
+fn is_allowed_update_url(url: &str) -> bool {
+    url.starts_with("https://github.com/lyuns/logicforge/releases/download/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+}
+
+fn is_allowed_release_page(url: &str) -> bool {
+    url.starts_with("https://github.com/lyuns/logicforge")
+}
+
+fn sanitize_asset_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect();
+    if cleaned.is_empty() {
+        "LogicForge-update".to_string()
+    } else {
+        cleaned
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn find_running_app_bundle() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    for anc in exe.ancestors() {
+        if anc.extension().and_then(|s| s.to_str()) == Some("app") {
+            return Some(anc.to_path_buf());
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn find_extracted_app_bundle(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.extension().and_then(|s| s.to_str()) == Some("app")
+                && path.join("Contents").join("MacOS").is_dir()
+            {
+                return Some(path);
+            }
+            if let Some(nested) = find_extracted_app_bundle(&path) {
+                return Some(nested);
+            }
+        }
+    }
+    None
+}
+
+#[tauri::command]
+async fn install_desktop_update(
+    app: tauri::AppHandle,
+    download_url: String,
+    asset_name: String,
+    release_url: String,
+) -> Result<InstallUpdateResult, String> {
+    if !is_allowed_release_page(&release_url) {
+        return Err("Invalid release URL".to_string());
+    }
+    let has_valid_asset = !download_url.is_empty() && is_allowed_update_url(&download_url);
+    let safe_asset = sanitize_asset_filename(&asset_name);
+
+    let outcome = tauri::async_runtime::spawn_blocking(move || -> Result<InstallUpdateResult, String> {
+        #[cfg(target_os = "macos")]
+        {
+            if has_valid_asset && safe_asset.ends_with(".app.tar.gz") {
+                if let Some(current_app) = find_running_app_bundle() {
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let pid = std::process::id();
+                    let staging_dir = std::env::temp_dir()
+                        .join(format!("logicforge-update-{pid}-{ts}"));
+                    let extract_dir = staging_dir.join("extracted");
+                    std::fs::create_dir_all(&extract_dir)
+                        .map_err(|e| format!("Failed to prepare staging dir: {e}"))?;
+
+                    let archive_path = staging_dir.join(&safe_asset);
+                    let dl = std::process::Command::new("/usr/bin/curl")
+                        .args(["-fsSL", "--retry", "2", "--connect-timeout", "15", "-o"])
+                        .arg(&archive_path)
+                        .arg(&download_url)
+                        .status()
+                        .map_err(|e| format!("Failed to invoke curl: {e}"))?;
+                    if !dl.success() {
+                        let _ = std::fs::remove_dir_all(&staging_dir);
+                        return Err("Download failed — please check network or use GitHub Releases".to_string());
+                    }
+
+                    let untar = std::process::Command::new("/usr/bin/tar")
+                        .args(["-xzf"])
+                        .arg(&archive_path)
+                        .arg("-C")
+                        .arg(&extract_dir)
+                        .status()
+                        .map_err(|e| format!("Failed to extract update archive: {e}"))?;
+                    if !untar.success() {
+                        let _ = std::fs::remove_dir_all(&staging_dir);
+                        return Err("Failed to unpack update archive".to_string());
+                    }
+
+                    let Some(new_app) = find_extracted_app_bundle(&extract_dir) else {
+                        let _ = std::fs::remove_dir_all(&staging_dir);
+                        return Err("Update archive did not contain a valid LogicForge.app".to_string());
+                    };
+
+                    // Atomic swap + quarantine clear + relaunch in detached helper shell (paths passed safely as positional args)
+                    let helper = r#"
+PID="$1"
+TARGET_APP="$2"
+NEW_APP="$3"
+STAGING="$4"
+BACKUP="${TARGET_APP}.lf-backup"
+i=0
+while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 60 ]; do
+  sleep 0.25
+  i=$((i + 1))
+done
+rm -rf "$BACKUP"
+if mv "$TARGET_APP" "$BACKUP"; then
+  if mv "$NEW_APP" "$TARGET_APP"; then
+    rm -rf "$BACKUP"
+  else
+    mv "$BACKUP" "$TARGET_APP"
+  fi
+fi
+xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+open -n "$TARGET_APP"
+rm -rf "$STAGING"
+"#;
+
+                    std::process::Command::new("/bin/sh")
+                        .arg("-c")
+                        .arg(helper)
+                        .arg("logicforge-updater")
+                        .arg(pid.to_string())
+                        .arg(&current_app)
+                        .arg(&new_app)
+                        .arg(&staging_dir)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .map_err(|e| format!("Failed to spawn updater helper: {e}"))?;
+
+                    return Ok(InstallUpdateResult {
+                        status: "restarting".to_string(),
+                        message: "Update unpacked — restarting LogicForge now.".to_string(),
+                    });
+                }
+            }
+
+            if has_valid_asset {
+                let downloads = std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Downloads");
+                let _ = std::fs::create_dir_all(&downloads);
+                let dest = downloads.join(&safe_asset);
+                let dl = std::process::Command::new("/usr/bin/curl")
+                    .args(["-fsSL", "--retry", "2", "--connect-timeout", "15", "-o"])
+                    .arg(&dest)
+                    .arg(&download_url)
+                    .status();
+                if matches!(dl, Ok(s) if s.success()) {
+                    let _ = std::process::Command::new("/usr/bin/open").arg(&dest).spawn();
+                    return Ok(InstallUpdateResult {
+                        status: "opened_installer".to_string(),
+                        message: format!("Downloaded to {}", dest.display()),
+                    });
+                }
+            }
+
+            let _ = std::process::Command::new("/usr/bin/open").arg(&release_url).spawn();
+            return Ok(InstallUpdateResult {
+                status: "opened_release_page".to_string(),
+                message: "Opened GitHub Releases page.".to_string(),
+            });
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if has_valid_asset {
+                let downloads = std::env::var_os("USERPROFILE")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Downloads");
+                let _ = std::fs::create_dir_all(&downloads);
+                let dest = downloads.join(&safe_asset);
+                let dl = std::process::Command::new("curl.exe")
+                    .args(["-fsSL", "--retry", "2", "--connect-timeout", "15", "-o"])
+                    .arg(&dest)
+                    .arg(&download_url)
+                    .status();
+                if matches!(dl, Ok(s) if s.success()) {
+                    let _ = std::process::Command::new("cmd")
+                        .args(["/C", "start", ""])
+                        .arg(&dest)
+                        .spawn();
+                    return Ok(InstallUpdateResult {
+                        status: "opened_installer".to_string(),
+                        message: format!("Downloaded to {}", dest.display()),
+                    });
+                }
+            }
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "", &release_url])
+                .spawn();
+            return Ok(InstallUpdateResult {
+                status: "opened_release_page".to_string(),
+                message: "Opened GitHub Releases page.".to_string(),
+            });
+        }
+
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        {
+            if has_valid_asset {
+                let downloads = std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("Downloads");
+                let _ = std::fs::create_dir_all(&downloads);
+                let dest = downloads.join(&safe_asset);
+                let dl = std::process::Command::new("curl")
+                    .args(["-fsSL", "--retry", "2", "--connect-timeout", "15", "-o"])
+                    .arg(&dest)
+                    .arg(&download_url)
+                    .status();
+                if matches!(dl, Ok(s) if s.success()) {
+                    let _ = std::process::Command::new("xdg-open").arg(&dest).spawn();
+                    return Ok(InstallUpdateResult {
+                        status: "opened_installer".to_string(),
+                        message: format!("Downloaded to {}", dest.display()),
+                    });
+                }
+            }
+            let _ = std::process::Command::new("xdg-open").arg(&release_url).spawn();
+            Ok(InstallUpdateResult {
+                status: "opened_release_page".to_string(),
+                message: "Opened GitHub Releases page.".to_string(),
+            })
+        }
+    })
+    .await
+    .map_err(|e| format!("Updater task panicked: {e}"))??;
+
+    if outcome.status == "restarting" {
+        let app_handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(260));
+            app_handle.exit(0);
+        });
+    }
+
+    Ok(outcome)
+}
+
 fn toggle_main_window(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
@@ -373,6 +639,7 @@ pub fn run() {
             get_snapshot,
             create_snapshot,
             restore_snapshot,
+            install_desktop_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LogicForge");

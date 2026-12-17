@@ -31,6 +31,7 @@ export const StateNode = memo(function StateNode({
     isDimmed,
     isSimulateMode,
     onRequestEdit,
+    onStartSimFrom,
   } = data;
 
   const displayName = label || stateId;
@@ -88,22 +89,44 @@ export const StateNode = memo(function StateNode({
         </div>
       )}
 
-      {/* Subtle on-demand Edit trigger anchored to node corner (Design Mode only) */}
-      {!isSimulateMode && onRequestEdit && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRequestEdit(stateId);
-          }}
-          onMouseDown={(e) => e.stopPropagation()}
-          title={t.nodeEditBtnTooltip}
-          className={`nodrag nopan absolute -right-2 -top-2 z-20 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-md transition-all hover:scale-105 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-cyan-400 dark:hover:bg-cyan-950 dark:hover:text-cyan-300 ${
+      {/* Floating quick actions anchored to node top-right corner (Simulate Here works in BOTH Design & Simulate modes!) */}
+      {(onStartSimFrom || (!isSimulateMode && onRequestEdit)) && (
+        <div
+          className={`nodrag nopan absolute -right-2 -top-2.5 z-20 flex items-center gap-1 transition-all ${
             selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
           }`}
         >
-          <Pencil className="h-3 w-3" />
-        </button>
+          {onStartSimFrom && (!isSimulateMode || !isSimActive) && (
+            <button
+              type="button"
+              data-testid="node-sim-here-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onStartSimFrom(stateId);
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              title={t.simFromSelectedTooltip}
+              className="flex h-6 items-center gap-0.5 rounded-full border border-emerald-500/70 bg-emerald-600 px-2 text-[10px] font-semibold text-white shadow-md transition hover:scale-105 hover:bg-emerald-500"
+            >
+              <Play className="h-2.5 w-2.5 fill-current" />
+              <span>{t.simFromSelectedBtn}</span>
+            </button>
+          )}
+          {!isSimulateMode && onRequestEdit && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onRequestEdit(stateId);
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              title={t.nodeEditBtnTooltip}
+              className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-md transition hover:scale-105 hover:border-cyan-500 hover:bg-cyan-50 hover:text-cyan-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-cyan-400 dark:hover:bg-cyan-950 dark:hover:text-cyan-300"
+            >
+              <Pencil className="h-3 w-3" />
+            </button>
+          )}
+        </div>
       )}
 
       <Handle

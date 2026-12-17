@@ -53,6 +53,7 @@ export interface StateNodeData extends Record<string, unknown> {
   isSimulateMode?: boolean;
   onUpdateAiPrompt?: (stateId: string, aiPrompt: string) => void;
   onRequestEdit?: (stateId: string) => void;
+  onStartSimFrom?: (stateId: string) => void;
   onSelectNode?: (stateId: string) => void;
 }
 
@@ -80,6 +81,7 @@ export interface ContainerNodeData extends Record<string, unknown> {
   isSimulateMode?: boolean;
   onToggleCollapse?: (statePath: string) => void;
   onRequestEdit?: (statePath: string) => void;
+  onStartSimFrom?: (statePath: string) => void;
 }
 
 export interface BundledTransitionItem {

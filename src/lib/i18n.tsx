@@ -354,6 +354,29 @@ export interface Translations {
   aboutDataDirHeading: string;
   aboutDataDirEnvHint: string;
   aboutReleasesBtn: string;
+  aboutCheckUpdateBtn: string;
+  aboutCheckingUpdate: string;
+  aboutUpToDate: (version: string) => string;
+  aboutUpdateAvailableBtn: (version: string) => string;
+
+  // Updater & Session Restoration
+  updateBadgeLabel: (version: string) => string;
+  updateBadgeTooltip: (version: string) => string;
+  updateModalTitle: string;
+  updatePreserveSessionHint: string;
+  updateNotesHeading: string;
+  updateNowRestartBtn: string;
+  updateDownloadOpenBtn: string;
+  updateWebReloadBtn: string;
+  updateLaterBtn: string;
+  updateViewReleaseBtn: string;
+  updateDownloadingHint: string;
+  updateReloadingHint: string;
+  updateRestartingHint: string;
+  updateInstallerOpenedHint: (msg: string) => string;
+  updateOpenedReleaseHint: string;
+  toastSessionRestored: string;
+  toastUpdateCheckFailed: string;
 
   // Diff Markdown formatting
   diffMdHeader: (id: string, title: string) => string;
@@ -708,6 +731,28 @@ const ZH_CN: Translations = {
   aboutDataDirHeading: '本地数据存储目录',
   aboutDataDirEnvHint: '可通过环境变量 LOGICFORGE_DATA_DIR 自定义目录',
   aboutReleasesBtn: 'Releases 下载',
+  aboutCheckUpdateBtn: '检查更新',
+  aboutCheckingUpdate: '正在检查新版本...',
+  aboutUpToDate: (v) => `已是最新版本 v${v}`,
+  aboutUpdateAvailableBtn: (v) => `发现新版本 v${v} · 立即更新`,
+
+  updateBadgeLabel: (v) => `新版本 v${v}`,
+  updateBadgeTooltip: (v) => `发现 LogicForge v${v}，点击查看更新并一键重启（保留当前工作）`,
+  updateModalTitle: '发现 LogicForge 新版本',
+  updatePreserveSessionHint: '更新并重启前会自动保存你当前打开的思路、未保存的画布草稿与视图状态，重启后自动无缝恢复。',
+  updateNotesHeading: '更新日志',
+  updateNowRestartBtn: '立即更新并重启',
+  updateDownloadOpenBtn: '下载并打开安装包',
+  updateWebReloadBtn: '刷新载入新版本',
+  updateLaterBtn: '稍后再说',
+  updateViewReleaseBtn: '查看 Release 页面',
+  updateDownloadingHint: '正在从 GitHub Releases 下载并校验更新包，请稍候...',
+  updateReloadingHint: '正在保存当前工作并刷新到最新版本...',
+  updateRestartingHint: '更新已就绪，正在自动重启并恢复你的工作现场...',
+  updateInstallerOpenedHint: (msg) => `已下载并打开安装包（${msg}），安装完成后重新打开将自动恢复当前内容。`,
+  updateOpenedReleaseHint: '已为你打开 GitHub Releases 页面，安装完成后将自动恢复当前工作内容。',
+  toastSessionRestored: '已自动恢复重启前的工作内容与未保存草稿',
+  toastUpdateCheckFailed: '暂时无法连接 GitHub 检查更新，请稍后再试',
 
   diffMdHeader: (id, title) => `我在 **LogicForge** 中调整了思路 \`${id}\`（${title}），请基于以下变更继续分析并同步：`,
   diffMdSectionDiff: '### 手动修改 Diff',
@@ -1061,6 +1106,28 @@ const YUE: Translations = {
   aboutDataDirHeading: '本機數據儲存目錄',
   aboutDataDirEnvHint: '可以用環境變數 LOGICFORGE_DATA_DIR 自訂目錄',
   aboutReleasesBtn: '去 Releases 下載',
+  aboutCheckUpdateBtn: '檢查更新',
+  aboutCheckingUpdate: '檢查緊有冇新版本...',
+  aboutUpToDate: (v) => `已經係最新版本 v${v}`,
+  aboutUpdateAvailableBtn: (v) => `有新版本 v${v} · 即刻更新`,
+
+  updateBadgeLabel: (v) => `新版本 v${v}`,
+  updateBadgeTooltip: (v) => `搵到 LogicForge v${v}，撳一下即可更新同重啟（保留而家嘅工作）`,
+  updateModalTitle: '搵到 LogicForge 新版本',
+  updatePreserveSessionHint: '更新兼重啟前會自動記低你而家開緊嘅思路、未儲存嘅草稿同面板狀態，重啟之後即刻無縫還原。',
+  updateNotesHeading: '更新內容',
+  updateNowRestartBtn: '即刻更新並重啟',
+  updateDownloadOpenBtn: '下載並打開安裝包',
+  updateWebReloadBtn: '重新載入新版本',
+  updateLaterBtn: '遲啲先',
+  updateViewReleaseBtn: '睇 Release 頁面',
+  updateDownloadingHint: '從 GitHub Releases 下載緊更新包，請稍等...',
+  updateReloadingHint: '保存緊目前工作並重新載入最新版本...',
+  updateRestartingHint: '更新準備好啦，自動重啟並還原你嘅工作現場...',
+  updateInstallerOpenedHint: (msg) => `已經下載並打開安裝包（${msg}），裝好再開會自動還原你嘅內容。`,
+  updateOpenedReleaseHint: '已經打開 GitHub Releases 頁面，裝好再開會自動還原而家嘅工作。',
+  toastSessionRestored: '已經自動還原重啟前嘅工作內容同草稿',
+  toastUpdateCheckFailed: '暫時連唔到 GitHub 檢查更新，遲啲再試下',
 
   diffMdHeader: (id, title) => `我喺 **LogicForge** 入面改咗思路 \`${id}\`（${title}），麻煩根據以下改動繼續分析同同步：`,
   diffMdSectionDiff: '### 手動修改 Diff',
@@ -1414,6 +1481,28 @@ const EN: Translations = {
   aboutDataDirHeading: 'Local Data Directory',
   aboutDataDirEnvHint: 'Override with environment variable LOGICFORGE_DATA_DIR',
   aboutReleasesBtn: 'GitHub Releases',
+  aboutCheckUpdateBtn: 'Check for Updates',
+  aboutCheckingUpdate: 'Checking for updates...',
+  aboutUpToDate: (v) => `You're up to date (v${v})`,
+  aboutUpdateAvailableBtn: (v) => `Update v${v} available · Install`,
+
+  updateBadgeLabel: (v) => `Update v${v}`,
+  updateBadgeTooltip: (v) => `LogicForge v${v} is available — click to update and restart while keeping your current work`,
+  updateModalTitle: 'New LogicForge Update Available',
+  updatePreserveSessionHint: 'Your currently open idea, unsaved draft edits, and workspace layout are automatically preserved and restored after restart.',
+  updateNotesHeading: 'Release Notes',
+  updateNowRestartBtn: 'Update & Restart Now',
+  updateDownloadOpenBtn: 'Download & Open Installer',
+  updateWebReloadBtn: 'Reload Latest Version',
+  updateLaterBtn: 'Later',
+  updateViewReleaseBtn: 'View Release Page',
+  updateDownloadingHint: 'Downloading update package from GitHub Releases...',
+  updateReloadingHint: 'Saving workspace session and reloading latest version...',
+  updateRestartingHint: 'Update ready — restarting LogicForge and restoring your session...',
+  updateInstallerOpenedHint: (msg) => `Installer downloaded and opened (${msg}). Your session will auto-restore when reopened.`,
+  updateOpenedReleaseHint: 'Opened GitHub Releases page. Your session will auto-restore after upgrading.',
+  toastSessionRestored: 'Restored your previous session & unsaved draft after restart',
+  toastUpdateCheckFailed: 'Could not reach GitHub to check for updates right now',
 
   diffMdHeader: (id, title) => `I updated idea \`${id}\` (${title}) in **LogicForge**. Please review these changes and continue:`,
   diffMdSectionDiff: '### Manual Diff',
