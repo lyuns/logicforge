@@ -1,19 +1,21 @@
 import type { StateMachineConfig } from '../types';
 import { normalizeTransitionList } from '../types';
+import { collectStateIndex } from './stateTree';
 
 export type CodegenLanguage = 'typescript-xstate' | 'rust-enum' | 'go-fsm';
 
 /**
- * Multi-language code skeleton generator (Pro Commercial Feature).
+ * Multi-language code skeleton generator (supports flat, nested compound, and parallel statecharts).
  */
 export function generateCodeSkeleton(
   machine: StateMachineConfig,
   lang: CodegenLanguage,
 ): string {
-  const states = Object.keys(machine.states ?? {});
+  const index = collectStateIndex(machine);
+  const states = index.paths;
   const events = new Set<string>();
-  for (const node of Object.values(machine.states ?? {})) {
-    for (const ev of Object.keys(node.on ?? {})) events.add(ev);
+  for (const info of index.nodes.values()) {
+    for (const ev of Object.keys(info.node.on ?? {})) events.add(ev);
   }
   const eventList = Array.from(events);
 
@@ -39,7 +41,8 @@ export function generateCodeSkeleton(
     const enumName = `${toPascal(machine.id)}State`;
     const eventName = `${toPascal(machine.id)}Event`;
     const arms: string[] = [];
-    for (const [sid, node] of Object.entries(machine.states ?? {})) {
+    for (const sid of states) {
+      const node = index.nodes.get(sid)!.node;
       for (const [ev, def] of Object.entries(node.on ?? {})) {
         const first = normalizeTransitionList(def)[0];
         if (first?.target) {
@@ -85,7 +88,7 @@ export function generateCodeSkeleton(
     `func Transition(curr ${typeName}, event string) ${typeName} {`,
     `\tswitch curr {`,
     ...states.map((s) => {
-      const node = machine.states[s];
+      const node = index.nodes.get(s)?.node;
       const cases = Object.entries(node?.on ?? {})
         .map(([ev, def]) => {
           const target = normalizeTransitionList(def)[0]?.target ?? s;

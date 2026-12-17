@@ -460,6 +460,113 @@ export const PRESET_TEMPLATES: PresetTemplate[] = [
       },
     },
   },
+  {
+    id: 'idea-ci-release-pipeline',
+    badge: 'Parallel',
+    title: 'CI/CD 并行构建与校验发布流水线（Parallel Statechart）',
+    rawIdea: [
+      '# CI/CD 并行构建与校验发布流水线（Parallel Statechart）',
+      '',
+      '演示 Harel Statechart / XState v5 **并行状态（`type: "parallel"`）** 与 **`onDone` 汇合**：',
+      '1. 进入 `Releasing` 并行容器后，两条独立流水线同时运行：',
+      '   - **Checks 区域**：执行静态检查与单测（`Linting`），支持自动修复重试（`AUTO_FIX -> Retrying`），通过后进入终态（`PASS -> Checked`）。',
+      '   - **Build 区域**（带共享并发配额 `meta.capacity: "max 4 workers"`）：排队等待构建机（`Queued`）→ 编译构建（`Compiling`）→ 打包制品（`Packaging`）→ 完成（`Done`）或失败兜底（`Failed`）。',
+      '2. 只有当 `Checks` 与 `Build` 两个并行区域都到达 `final` 终态时，`Releasing` 的 `onDone` 自动触发并汇合流转至 `Published`。',
+    ].join('\n'),
+    machine: {
+      id: 'ci_release_pipeline',
+      initial: 'Releasing',
+      description: '静态校验与多平台编译打包并发执行，双通道均完成后通过 onDone 自动汇合发布',
+      states: {
+        Releasing: {
+          type: 'parallel',
+          description: '校验与构建双区域并发执行，全部区域达到 final 后触发 onDone 进入 Published',
+          meta: { isAsync: false, capacity: 'max 4 workers' },
+          states: {
+            Checks: {
+              type: 'compound',
+              initial: 'Linting',
+              description: '代码质量校验轨道：Lint、类型检查与自动化单测',
+              meta: { isAsync: false },
+              states: {
+                Linting: {
+                  type: 'atomic',
+                  description: '运行静态代码扫描与单元测试，可自动修复或直接通过',
+                  meta: { isAsync: false },
+                  on: {
+                    AUTO_FIX: 'Retrying',
+                    PASS: 'Checked',
+                  },
+                },
+                Retrying: {
+                  type: 'atomic',
+                  description: '应用自动格式化修复后重新执行校验',
+                  meta: { isAsync: false },
+                  on: {
+                    PASS: 'Checked',
+                  },
+                },
+                Checked: {
+                  type: 'final',
+                  description: '所有代码质量检查已通过',
+                  meta: { isAsync: false },
+                },
+              },
+            },
+            Build: {
+              type: 'compound',
+              initial: 'Queued',
+              description: '编译打包轨道：受限于构建机并发池，排队、编译并产出发布包',
+              meta: { isAsync: false, capacity: 'max 4 workers' },
+              states: {
+                Queued: {
+                  type: 'atomic',
+                  description: '等待空闲 CI Runner 构建节点（并发池上限 4）',
+                  meta: { isAsync: false },
+                  on: {
+                    RUNNER_READY: 'Compiling',
+                  },
+                },
+                Compiling: {
+                  type: 'atomic',
+                  description: '正在编译目标平台二进制产物',
+                  meta: { isAsync: false },
+                  on: {
+                    BUILD_OK: 'Packaging',
+                    ERROR: 'Failed',
+                  },
+                },
+                Packaging: {
+                  type: 'atomic',
+                  description: '签名并打包构建制品上传至发布仓库',
+                  meta: { isAsync: false },
+                  on: {
+                    ARTIFACT_READY: 'Done',
+                  },
+                },
+                Done: {
+                  type: 'final',
+                  description: '构建制品已就绪',
+                  meta: { isAsync: false },
+                },
+                Failed: {
+                  type: 'final',
+                  description: '构建失败并已归档错误日志',
+                  meta: { isAsync: false },
+                },
+              },
+            },
+          },
+          onDone: 'Published',
+        },
+        Published: {
+          type: 'final',
+          description: '校验与构建双通道均已完成，版本发布闭环结束',
+          meta: { isAsync: false },
+        },
+      },
+    },
+  },
 ];
 
 export function buildSeedDocuments(): IdeaDocument[] {

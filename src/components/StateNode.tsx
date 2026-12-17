@@ -1,16 +1,27 @@
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Pencil, Play, Sparkles, Zap } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Gauge,
+  Pencil,
+  Play,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import { useI18n } from '../lib/i18n';
-import type { StudioNode } from '../lib/layout';
+import { formatCapacity } from '../lib/stateTree';
+import type { StudioLeafNode } from '../lib/layout';
 
 export const StateNode = memo(function StateNode({
   data,
   selected,
-}: NodeProps<StudioNode>) {
+}: NodeProps<StudioLeafNode>) {
   const { t } = useI18n();
   const {
     stateId,
+    label,
     config,
     isInitial,
     isSimActive,
@@ -21,6 +32,9 @@ export const StateNode = memo(function StateNode({
     isSimulateMode,
     onRequestEdit,
   } = data;
+
+  const displayName = label || stateId;
+  const capacityText = formatCapacity(config.meta?.capacity);
 
   const isFinal = config.type === 'final';
   const isAsync = Boolean(config.meta?.isAsync);
@@ -100,11 +114,20 @@ export const StateNode = memo(function StateNode({
               </span>
             )}
             <span className="truncate font-mono text-[13.5px] font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              {stateId}
+              {displayName}
             </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {capacityText && (
+              <span
+                title={`Capacity limit: ${capacityText}`}
+                className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-amber-800 dark:text-amber-300"
+              >
+                <Gauge className="h-2.5 w-2.5" />
+                {capacityText}
+              </span>
+            )}
             {hasPrompt && (
               <span
                 title={config.meta?.aiPrompt}

@@ -76,6 +76,7 @@ export const TransitionEdge = memo(function TransitionEdge({
   const isHighlighted = Boolean(data?.isHighlighted);
   const isDimmed = Boolean(data?.isDimmed);
   const isSimulateMode = Boolean(data?.isSimulateMode);
+  const isOnDone = Boolean(data?.isOnDone);
   const onRequestEditEdge = data?.onRequestEditEdge;
 
   let edgePath = '';
@@ -144,7 +145,8 @@ export const TransitionEdge = memo(function TransitionEdge({
         markerEnd={markerEnd}
         style={{
           stroke,
-          strokeWidth: selected || isHighlighted ? 2.8 : isSimActiveSource ? 2.4 : 1.75,
+          strokeWidth: selected || isHighlighted ? 2.8 : isSimActiveSource ? 2.4 : isOnDone ? 2.1 : 1.75,
+          strokeDasharray: isOnDone ? '6 4' : undefined,
           opacity: isDimmed ? 0.16 : selected || isHighlighted || isSimActiveSource ? 1 : 0.85,
           transition: 'opacity 150ms ease, stroke-width 150ms ease',
         }}
@@ -171,11 +173,13 @@ export const TransitionEdge = memo(function TransitionEdge({
             <div className="flex min-w-0 flex-col gap-0.5">
               {items.map((item, idx) => {
                 const dotColor =
-                  item.tone === 'error'
-                    ? 'bg-rose-500'
-                    : item.tone === 'timeout'
-                      ? 'bg-amber-500'
-                      : 'bg-sky-500';
+                  item.tone === 'done'
+                    ? 'bg-violet-500'
+                    : item.tone === 'error'
+                      ? 'bg-rose-500'
+                      : item.tone === 'timeout'
+                        ? 'bg-amber-500'
+                        : 'bg-sky-500';
                 const showGuardText =
                   Boolean(item.guard) && (labelDensity === 'full' || selected || isHighlighted);
                 return (
@@ -185,7 +189,11 @@ export const TransitionEdge = memo(function TransitionEdge({
                   >
                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
                     <span className="truncate font-semibold">
-                      {item.kind === 'after' ? `⏱ ${item.event}ms` : item.event}
+                      {item.kind === 'onDone'
+                        ? '⚡ onDone'
+                        : item.kind === 'after'
+                          ? `⏱ ${item.event}ms`
+                          : item.event}
                     </span>
                     {showGuardText && (
                       <span className="shrink-0 rounded bg-amber-500/15 px-1 py-0.2 text-[9.5px] font-medium text-amber-700 dark:text-amber-300">

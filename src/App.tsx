@@ -35,7 +35,12 @@ import type {
 } from './types';
 import { envAdapter } from './lib/environment';
 import { computeMachineDiff, formatClaudeFeedbackMarkdown } from './lib/diff';
-import { XStateSandbox, type AvailableEvent, type SimLogEntry } from './lib/simulator';
+import {
+  XStateSandbox,
+  type AvailableEvent,
+  type SimLogEntry,
+  type SimOnDoneEvent,
+} from './lib/simulator';
 import type { PresetTemplate } from './lib/templates';
 import { Sidebar } from './components/Sidebar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
@@ -55,8 +60,10 @@ const BUILTIN_STARTER_IDS = new Set([
   'idea-agent-reflection',
   'idea-payment-refund',
   'idea-ws-reconnect',
+  'idea-ci-release-pipeline',
 ]);
 const EMPTY_VISITED_SET = new Set<string>();
+const EMPTY_STRING_ARRAY: string[] = [];
 const MAX_HISTORY_STEPS = 60;
 
 function loadInitialTheme(): ThemeMode {
@@ -175,6 +182,9 @@ export function App() {
   // Live XState v5 Sandbox state
   const sandboxRef = useRef<XStateSandbox | null>(null);
   const [simState, setSimState] = useState('');
+  const [simActivePaths, setSimActivePaths] = useState<Set<string>>(new Set());
+  const [simActiveLeafPaths, setSimActiveLeafPaths] = useState<string[]>([]);
+  const [simLastOnDone, setSimLastOnDone] = useState<SimOnDoneEvent | null>(null);
   const [simDone, setSimDone] = useState(false);
   const [simError, setSimError] = useState<string | null>(null);
   const [simEvents, setSimEvents] = useState<AvailableEvent[]>([]);
@@ -182,6 +192,17 @@ export function App() {
   const [simVisited, setSimVisited] = useState<Set<string>>(new Set());
   const [simLogs, setSimLogs] = useState<SimLogEntry[]>([]);
   const [simCanStepBack, setSimCanStepBack] = useState(false);
+  const [simCanStepForward, setSimCanStepForward] = useState(false);
+
+  // Intra-canvas Back/Forward bridge registered by CanvasWorkspace (so top-bar ←/→ and Alt+←/→ work across nodes/regions too!)
+  const canvasNavRef = useRef<{
+    canBack: () => boolean;
+    canForward: () => boolean;
+    back: () => boolean;
+    forward: () => boolean;
+  } | null>(null);
+  const [canvasCanBack, setCanvasCanBack] = useState(false);
+  const [canvasCanForward, setCanvasCanForward] = useState(false);
 
   // Modals & Toast notifications
   const [leftPanelOpen, setLeftPanelOpen] = useState(true);
@@ -240,6 +261,9 @@ export function App() {
   // Sync XState v5 Sandbox from current draftMachine
   const syncSandboxUI = useCallback((sb: XStateSandbox) => {
     setSimState(sb.currentState);
+    setSimActivePaths(new Set(sb.activeStatePaths));
+    setSimActiveLeafPaths([...sb.activeLeafPaths]);
+    setSimLastOnDone(sb.lastOnDone);
     setSimDone(sb.isDone);
     setSimError(sb.error);
     setSimEvents(sb.getAvailableEvents());
@@ -247,6 +271,7 @@ export function App() {
     setSimVisited(new Set(sb.visitedStates));
     setSimLogs([...sb.logs]);
     setSimCanStepBack(sb.canStepBack);
+    setSimCanStepForward(sb.canStepForward);
   }, []);
 
   const rebuildSandbox = useCallback(
@@ -479,6 +504,18 @@ export function App() {
   }, [showToast, t]);
 
   const handleNavBack = useCallback(async () => {
+    // 1. In Simulate Mode, step back in simulation timeline first
+    if (rightTab === 'simulate' && sandboxRef.current?.canStepBack) {
+      if (sandboxRef.current.stepBack()) {
+        syncSandboxUI(sandboxRef.current);
+        return;
+      }
+    }
+    // 2. Step back through intra-canvas selected state/region history
+    if (canvasNavRef.current?.back()) {
+      return;
+    }
+    // 3. Step back to previous idea document
     if (navBack.length === 0) return;
     const prevId = navBack[navBack.length - 1]!;
     const currId = activeIdRef.current;
@@ -491,9 +528,21 @@ export function App() {
     } catch {
       // Skip if previously visited idea was deleted
     }
-  }, [navBack, loadIdeaById]);
+  }, [rightTab, syncSandboxUI, navBack, loadIdeaById]);
 
   const handleNavForward = useCallback(async () => {
+    // 1. In Simulate Mode, step forward in simulation timeline first
+    if (rightTab === 'simulate' && sandboxRef.current?.canStepForward) {
+      if (sandboxRef.current.stepForward()) {
+        syncSandboxUI(sandboxRef.current);
+        return;
+      }
+    }
+    // 2. Step forward through intra-canvas selected state/region history
+    if (canvasNavRef.current?.forward()) {
+      return;
+    }
+    // 3. Step forward to next idea document
     if (navForward.length === 0) return;
     const nextId = navForward[0]!;
     const currId = activeIdRef.current;
@@ -506,7 +555,23 @@ export function App() {
     } catch {
       // Skip if target idea was deleted
     }
-  }, [navForward, loadIdeaById]);
+  }, [rightTab, syncSandboxUI, navForward, loadIdeaById]);
+
+  const handleSimStepBack = useCallback(() => {
+    const sb = sandboxRef.current;
+    if (!sb) return;
+    if (sb.stepBack()) {
+      syncSandboxUI(sb);
+    }
+  }, [syncSandboxUI]);
+
+  const handleSimStepForward = useCallback(() => {
+    const sb = sandboxRef.current;
+    if (!sb) return;
+    if (sb.stepForward()) {
+      syncSandboxUI(sb);
+    }
+  }, [syncSandboxUI]);
 
   const handleSave = useCallback(async () => {
     if (!activeDoc || !draftMachine) return;
@@ -571,11 +636,19 @@ export function App() {
       } else if (key === 'z' && !e.shiftKey) {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
-        handleUndo();
+        if (rightTab === 'simulate') {
+          handleSimStepBack();
+        } else {
+          handleUndo();
+        }
       } else if ((key === 'z' && e.shiftKey) || key === 'y') {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
-        handleRedo();
+        if (rightTab === 'simulate') {
+          handleSimStepForward();
+        } else {
+          handleRedo();
+        }
       } else if (key === 'm' && e.shiftKey) {
         e.preventDefault();
         setRightTab((prev) => (prev === 'simulate' ? 'json' : 'simulate'));
@@ -590,9 +663,32 @@ export function App() {
       }
     };
 
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        void handleNavBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        void handleNavForward();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [handleSave, handleUndo, handleRedo, handleNavBack, handleNavForward]);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [
+    rightTab,
+    handleSave,
+    handleUndo,
+    handleRedo,
+    handleSimStepBack,
+    handleSimStepForward,
+    handleNavBack,
+    handleNavForward,
+  ]);
 
   const handleCreateBlank = async (title: string) => {
     const slug =
@@ -708,13 +804,21 @@ export function App() {
     [syncSandboxUI],
   );
 
-  const handleSimStepBack = useCallback(() => {
-    const sb = sandboxRef.current;
-    if (!sb) return;
-    if (sb.stepBack()) {
-      syncSandboxUI(sb);
-    }
-  }, [syncSandboxUI]);
+  const handleRegisterCanvasNav = useCallback(
+    (nav: {
+      canBack: () => boolean;
+      canForward: () => boolean;
+      back: () => boolean;
+      forward: () => boolean;
+      hasBack: boolean;
+      hasForward: boolean;
+    }) => {
+      canvasNavRef.current = nav;
+      setCanvasCanBack(nav.hasBack);
+      setCanvasCanForward(nav.hasForward);
+    },
+    [],
+  );
 
   const handleSimReset = () => {
     if (!draftMachine) return;
@@ -722,8 +826,14 @@ export function App() {
   };
 
   const isSimulateMode = rightTab === 'simulate';
-  const canUndo = history.past.length > 0 || deletedIdeas.length > 0;
-  const canRedo = history.future.length > 0;
+  const canUnifiedBack =
+    (isSimulateMode && simCanStepBack) || canvasCanBack || navBack.length > 0;
+  const canUnifiedForward =
+    (isSimulateMode && simCanStepForward) || canvasCanForward || navForward.length > 0;
+  const canUndo = isSimulateMode
+    ? simCanStepBack
+    : history.past.length > 0 || deletedIdeas.length > 0;
+  const canRedo = isSimulateMode ? simCanStepForward : history.future.length > 0;
 
   const liveDiffCount = useMemo(() => {
     if (!baselineMachine || !draftMachine) return 0;
@@ -804,7 +914,7 @@ export function App() {
               <div className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-800" />
               <button
                 type="button"
-                disabled={navBack.length === 0}
+                disabled={!canUnifiedBack}
                 onClick={() => void handleNavBack()}
                 title={t.navBackTooltip}
                 className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
@@ -813,7 +923,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                disabled={navForward.length === 0}
+                disabled={!canUnifiedForward}
                 onClick={() => void handleNavForward()}
                 title={t.navForwardTooltip}
                 className="rounded-md p-1.5 text-slate-500 transition hover:bg-slate-100 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
@@ -888,8 +998,8 @@ export function App() {
               <button
                 type="button"
                 disabled={!canUndo}
-                onClick={handleUndo}
-                title={t.undoTooltip}
+                onClick={isSimulateMode ? handleSimStepBack : handleUndo}
+                title={isSimulateMode ? t.simStepBackTooltip : t.undoTooltip}
                 className="rounded-md p-1.5 text-slate-600 transition hover:bg-white hover:text-slate-900 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <Undo2 className="h-3.5 w-3.5" />
@@ -897,8 +1007,8 @@ export function App() {
               <button
                 type="button"
                 disabled={!canRedo}
-                onClick={handleRedo}
-                title={t.redoTooltip}
+                onClick={isSimulateMode ? handleSimStepForward : handleRedo}
+                title={isSimulateMode ? t.simStepForwardTooltip : t.redoTooltip}
                 className="rounded-md p-1.5 text-slate-600 transition hover:bg-white hover:text-slate-900 disabled:opacity-30 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
               >
                 <Redo2 className="h-3.5 w-3.5" />
@@ -1102,17 +1212,23 @@ export function App() {
                 health={health}
                 isSimulateMode={isSimulateMode}
                 simActiveState={isSimulateMode ? simState : null}
+                simActivePaths={isSimulateMode ? simActivePaths : EMPTY_VISITED_SET}
+                simActiveLeafPaths={isSimulateMode ? simActiveLeafPaths : EMPTY_STRING_ARRAY}
+                simLastOnDone={isSimulateMode ? simLastOnDone : null}
                 simDone={simDone}
                 simVisitedStates={isSimulateMode ? simVisited : EMPTY_VISITED_SET}
                 simEvents={simEvents}
                 simGuardValues={simGuardValues}
                 simLogs={simLogs}
                 simCanStepBack={simCanStepBack}
+                simCanStepForward={simCanStepForward}
                 onSimToggleGuard={handleSimToggleGuard}
                 onSimSendEvent={handleSimSendEvent}
                 onSimStartFrom={handleSimStartFrom}
                 onSimStepBack={handleSimStepBack}
+                onSimStepForward={handleSimStepForward}
                 onSimReset={handleSimReset}
+                onRegisterCanvasNav={handleRegisterCanvasNav}
                 onChangeMachine={handleMachineEdit}
               />
 

@@ -174,6 +174,7 @@ fn analyzer_detects_islands_dead_ends_broken_targets_and_async_gaps() {
 
     let machine = StateMachineConfig {
         id: "buggy_flow".to_string(),
+        machine_type: None,
         initial: "START".to_string(),
         description: None,
         context: None,
@@ -205,6 +206,7 @@ fn analyzer_detects_islands_dead_ends_broken_targets_and_async_gaps() {
 fn analyzer_detects_trap_infinite_loops_and_unguarded_cycles_via_tarjan_scc() {
     let trap_machine = StateMachineConfig {
         id: "trap_loop".to_string(),
+        machine_type: None,
         initial: "A".to_string(),
         description: None,
         context: None,
@@ -235,6 +237,7 @@ fn analyzer_detects_trap_infinite_loops_and_unguarded_cycles_via_tarjan_scc() {
 
     let unguarded_retry = StateMachineConfig {
         id: "unguarded_retry".to_string(),
+        machine_type: None,
         initial: "A".to_string(),
         description: None,
         context: None,
@@ -292,6 +295,7 @@ fn storage_crud_snapshots_restore_and_path_traversal_guard() {
 
     let initial_machine = StateMachineConfig {
         id: "order_flow".to_string(),
+        machine_type: None,
         initial: "CREATED".to_string(),
         description: None,
         context: None,
@@ -372,6 +376,7 @@ fn storage_is_thread_safe_under_concurrent_updates() {
 
     let machine = StateMachineConfig {
         id: "concurrent_sm".to_string(),
+        machine_type: None,
         initial: "S0".to_string(),
         description: None,
         context: None,
@@ -431,6 +436,7 @@ fn node_ai_questions_queue_and_mcp_answer_roundtrip() {
 
     let mut machine = StateMachineConfig {
         id: "payment_qa".to_string(),
+        machine_type: None,
         initial: "PAYING".to_string(),
         description: None,
         context: None,
@@ -523,4 +529,132 @@ fn node_ai_questions_queue_and_mcp_answer_roundtrip() {
         .list_pending_questions(Some("idea-qa"))
         .expect("list pending after answer");
     assert!(remaining.is_empty());
+}
+
+#[test]
+fn statechart_parallel_pipeline_roundtrip_and_healthy() {
+    let raw = r#"{
+      "id": "idea-ci-parallel",
+      "title": "CI/CD Parallel Build & Verification Pipeline",
+      "rawIdea": "Build and Checks regions run concurrently; Published when all regions reach final.",
+      "updatedAt": "2026-12-16T02:30:00Z",
+      "lastModifiedBy": "claude-mcp",
+      "machine": {
+        "id": "ci_release_pipeline",
+        "initial": "Releasing",
+        "states": {
+          "Releasing": {
+            "type": "parallel",
+            "meta": { "capacity": "max 4 workers" },
+            "states": {
+              "Checks": {
+                "initial": "Linting",
+                "states": {
+                  "Linting": { "on": { "AUTO_FIX": "Retrying", "PASS": "Checked" } },
+                  "Retrying": { "on": { "PASS": "Checked" } },
+                  "Checked": { "type": "final" }
+                }
+              },
+              "Build": {
+                "initial": "Queued",
+                "meta": { "capacity": 4 },
+                "states": {
+                  "Queued":    { "on": { "RUNNER_READY": "Compiling" } },
+                  "Compiling": { "on": { "BUILD_OK": "Packaging", "ERROR": "Failed" } },
+                  "Packaging": { "on": { "ARTIFACT_READY": "Done" } },
+                  "Done":      { "type": "final" },
+                  "Failed":    { "type": "final" }
+                }
+              }
+            },
+            "onDone": "Published"
+          },
+          "Published": {
+            "type": "final"
+          }
+        }
+      }
+    }"#;
+
+    let doc: IdeaDocument = serde_json::from_str(raw).expect("parse nested parallel statechart");
+    doc.validate().expect("validate nested parallel statechart");
+
+    // Round-trip through IdeaStore (same path as MCP create_idea / get_idea / update_idea_machine)
+    let tmp = TempDir::new().expect("temp dir");
+    let store = IdeaStore::new(tmp.path()).expect("init store");
+    store
+        .create_idea(CreateIdeaInput {
+            id: Some(doc.id.clone()),
+            title: doc.title.clone(),
+            raw_idea: doc.raw_idea.clone(),
+            last_modified_by: LastModifiedBy::ClaudeMcp,
+            machine: doc.machine.clone(),
+        })
+        .expect("store parallel idea");
+
+    let loaded = store
+        .get_idea_with_health("idea-ci-parallel")
+        .expect("reload parallel idea");
+    assert_eq!(loaded.idea.machine, doc.machine);
+    assert_eq!(
+        loaded.health.status,
+        HealthStatus::Healthy,
+        "expected healthy statechart, got issues: {:?}",
+        loaded.health.issues
+    );
+    assert_eq!(loaded.health.score, 100);
+    assert!(loaded.health.issues.is_empty());
+    assert_eq!(loaded.health.metrics.total_states, 12);
+    assert_eq!(loaded.health.metrics.reachable_states, 12);
+    assert_eq!(loaded.health.metrics.final_states, 4);
+}
+
+#[test]
+fn analyzer_checks_compound_initial_parallel_ondone_region_final_and_target_syntax() {
+    let raw = r##"{
+      "id": "nested_checks",
+      "initial": "Parent",
+      "states": {
+        "Parent": {
+          "type": "parallel",
+          "states": {
+            "RegionA": {
+              "type": "compound",
+              "initial": "MissingInit",
+              "states": {
+                "Step1": { "on": { "JUMP": "#target_final" } },
+                "Orphan": { "on": { "BACK": ".sub" } }
+              }
+            },
+            "RegionB": {
+              "initial": "Working",
+              "states": {
+                "Working": { "on": { "NEXT": "Parent.RegionA.Step1" } }
+              }
+            }
+          },
+          "onDone": "Done"
+        },
+        "Done": {
+          "id": "target_final",
+          "type": "final"
+        }
+      }
+    }"##;
+
+    let machine: StateMachineConfig = serde_json::from_str(raw).expect("parse nested checks");
+    let report = analyze_machine_health(&machine);
+    let has = |code: HealthIssueCode| report.issues.iter().any(|i| i.code == code);
+
+    assert!(has(HealthIssueCode::InvalidCompoundInitial));
+    assert!(has(HealthIssueCode::ParallelRegionMissingFinal));
+    assert!(has(HealthIssueCode::UnreachableState));
+    // `#target_final` and `Parent.RegionA.Step1` resolve cleanly; only `.sub` is broken
+    let broken: Vec<_> = report
+        .issues
+        .iter()
+        .filter(|i| i.code == HealthIssueCode::BrokenTransitionTarget)
+        .collect();
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].state_id.as_deref(), Some("Parent.RegionA.Orphan"));
 }

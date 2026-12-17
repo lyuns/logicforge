@@ -13,6 +13,7 @@ import type {
   WorkspaceInfo,
 } from '../types';
 import { analyzeMachineClient, summarizeHealthClient } from './analyzerClient';
+import { countAllStates } from './stateTree';
 import { buildSeedDocuments } from './templates';
 
 export type RuntimeMode = 'tauri' | 'web';
@@ -176,7 +177,7 @@ class BrowserLocalAdapter implements EnvironmentAdapter {
       capturedAt: now.toISOString(),
       lastModifiedBy: doc.lastModifiedBy,
       reason,
-      stateCount: Object.keys(doc.machine.states ?? {}).length,
+      stateCount: countAllStates(doc.machine),
       healthScore: report.score,
     };
     const list = all[doc.id] ?? [];
@@ -205,7 +206,7 @@ class BrowserLocalAdapter implements EnvironmentAdapter {
           updatedAt: doc.updatedAt,
           lastModifiedBy: doc.lastModifiedBy,
           excerpt: collapsed.length > 110 ? `${collapsed.slice(0, 107)}...` : collapsed,
-          stateCount: Object.keys(doc.machine.states ?? {}).length,
+          stateCount: countAllStates(doc.machine),
           healthSummary: summarizeHealthClient(health),
         };
       })

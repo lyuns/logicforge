@@ -272,7 +272,7 @@ impl IdeaStore {
                 updated_at: doc.updated_at,
                 last_modified_by: doc.last_modified_by,
                 excerpt: make_excerpt(&doc.raw_idea, 120),
-                state_count: doc.machine.states.len(),
+                state_count: doc.machine.total_state_count(),
                 health_summary: summarize_health(&report),
             });
         }
@@ -413,24 +413,39 @@ impl IdeaStore {
         };
 
         let mut pending = Vec::new();
-        for doc in docs {
-            for (state_id, state) in &doc.machine.states {
-                let Some(meta) = &state.meta else {
-                    continue;
+        fn collect_pending(
+            idea_id: &str,
+            idea_title: &str,
+            prefix: Option<&str>,
+            states: &std::collections::BTreeMap<String, crate::model::StateNodeConfig>,
+            out: &mut Vec<PendingQuestionEntry>,
+        ) {
+            for (key, state) in states {
+                let path = match prefix {
+                    Some(p) => format!("{p}.{key}"),
+                    None => key.clone(),
                 };
-                for q in &meta.ai_questions {
-                    if q.status == NodeQuestionStatus::Pending {
-                        pending.push(PendingQuestionEntry {
-                            idea_id: doc.id.clone(),
-                            idea_title: doc.title.clone(),
-                            state_id: state_id.clone(),
-                            state_description: state.description.clone(),
-                            state_ai_prompt: meta.ai_prompt.clone(),
-                            question: q.clone(),
-                        });
+                if let Some(meta) = &state.meta {
+                    for q in &meta.ai_questions {
+                        if q.status == NodeQuestionStatus::Pending {
+                            out.push(PendingQuestionEntry {
+                                idea_id: idea_id.to_string(),
+                                idea_title: idea_title.to_string(),
+                                state_id: path.clone(),
+                                state_description: state.description.clone(),
+                                state_ai_prompt: meta.ai_prompt.clone(),
+                                question: q.clone(),
+                            });
+                        }
                     }
                 }
+                if !state.states.is_empty() {
+                    collect_pending(idea_id, idea_title, Some(&path), &state.states, out);
+                }
             }
+        }
+        for doc in docs {
+            collect_pending(&doc.id, &doc.title, None, &doc.machine.states, &mut pending);
         }
         Ok(pending)
     }
@@ -454,8 +469,7 @@ impl IdeaStore {
 
         let state = doc
             .machine
-            .states
-            .get_mut(state_id)
+            .find_state_mut(state_id)
             .ok_or_else(|| CoreError::Validation(format!("state '{state_id}' does not exist")))?;
 
         let now = Utc::now().to_rfc3339();

@@ -37,6 +37,7 @@ fn ensure_starter_idea(store: &IdeaStore) {
     }
     let machine = StateMachineConfig {
         id: "payment_retry".to_string(),
+        machine_type: None,
         initial: "IDLE".to_string(),
         description: Some("订单支付与退避重试状态机".to_string()),
         context: None,

@@ -35,7 +35,7 @@ pub struct CreateIdeaArgs {
     #[serde(default, rename = "rawIdea")]
     pub raw_idea: String,
     #[schemars(
-        description = "XState v5 compatible state machine JSON object with fields: id, initial, states (each state has type, description, meta.isAsync, on, after)"
+        description = "XState v5 compatible statechart JSON object with fields: id, initial, states. Supports flat states as well as nested compound states (type: 'compound', initial, states), parallel states (type: 'parallel', states with concurrent regions), onDone join transitions, XState target syntax ('#id', '.child', 'Parent.Child', sibling), and optional meta.capacity (e.g. 'max 4 workers')."
     )]
     pub machine: Value,
 }
@@ -45,7 +45,7 @@ pub struct UpdateIdeaMachineArgs {
     #[schemars(description = "Unique identifier of the idea to update (e.g. 'idea-001')")]
     pub id: String,
     #[schemars(
-        description = "Updated XState v5 compatible state machine JSON object (id, initial, states)"
+        description = "Updated XState v5 compatible statechart JSON object (id, initial, states; supports nested compound states, parallel regions, onDone joins, '#id'/'.child'/'Parent.Child' targets, and meta.capacity)"
     )]
     pub machine: Value,
 }
@@ -139,7 +139,7 @@ impl LogicForgeMcpServer {
 
     #[tool(
         name = "create_idea",
-        description = "Create a new local state-machine idea file in LogicForge with title, rawIdea description, and XState v5 compatible machine JSON. Automatically triggers live hot-reload in the LogicForge desktop app."
+        description = "Create a new local statechart idea file in LogicForge with title, rawIdea description, and XState v5 compatible machine JSON (supports flat states, nested compound states, parallel regions, onDone joins, '#id'/'.child'/'Parent.Child' targets, and meta.capacity). Automatically triggers live hot-reload in LogicForge Desktop."
     )]
     async fn create_idea(
         &self,
@@ -172,7 +172,7 @@ impl LogicForgeMcpServer {
 
     #[tool(
         name = "update_idea_machine",
-        description = "Update the state machine configuration of an existing idea by ID. Archives a local history snapshot before saving and triggers live hot-reload in the LogicForge desktop canvas."
+        description = "Update the statechart configuration of an existing idea by ID (preserves nested compound/parallel states, onDone, target syntax, and meta.capacity losslessly). Archives a local history snapshot before saving and triggers live hot-reload in the LogicForge desktop canvas."
     )]
     async fn update_idea_machine(
         &self,
@@ -199,7 +199,7 @@ impl LogicForgeMcpServer {
 
     #[tool(
         name = "analyze_machine_health",
-        description = "Run static graph topology analysis on an existing idea's state machine to detect dead-ends, unreachable islands, async states missing ERROR/TIMEOUT fallbacks, broken targets, trap infinite loops, and unguarded retry cycles."
+        description = "Run static graph topology analysis on an existing idea's statechart (flat, nested compound, or parallel) to detect dead-ends, unreachable states inside regions, invalid compound initial states, parallel regions missing final states for onDone, async states missing ERROR/TIMEOUT fallbacks, broken targets, trap infinite loops, and unguarded retry cycles."
     )]
     async fn analyze_machine_health(
         &self,
@@ -275,7 +275,7 @@ impl LogicForgeMcpServer {
 impl ServerHandler for LogicForgeMcpServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "LogicForge local MCP Server — Forge AI-generated ideas into deterministic state machines. Use these tools to inspect, create, optimize, and statically analyze local XState v5 state-machine ideas.",
+            "LogicForge local MCP Server — Forge AI-generated ideas into deterministic XState v5 statecharts (supporting flat, nested compound, and parallel states with onDone joins, '#id'/'.child'/'Parent.Child' targets, and meta.capacity). Use these tools to inspect, create, optimize, answer node questions, and statically analyze local ideas.",
         )
     }
 }

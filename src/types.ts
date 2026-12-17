@@ -32,6 +32,7 @@ export interface NodeAiQuestion {
 export interface StateMeta {
   isAsync?: boolean;
   timeoutMs?: number;
+  capacity?: number | string;
   aiPrompt?: string;
   aiQuestions?: NodeAiQuestion[];
   position?: NodePosition;
@@ -42,11 +43,15 @@ export interface StateMeta {
 export type StateNodeType = 'atomic' | 'final' | 'compound' | 'parallel';
 
 export interface StateNodeConfig {
+  id?: string;
   type?: StateNodeType;
+  initial?: string;
   description?: string;
   meta?: StateMeta;
+  states?: Record<string, StateNodeConfig>;
   on?: Record<string, TransitionDef>;
   after?: Record<string, TransitionDef>;
+  onDone?: TransitionDef;
   entry?: ActionRef;
   exit?: ActionRef;
   tags?: string[];
@@ -54,6 +59,7 @@ export interface StateNodeConfig {
 
 export interface StateMachineConfig {
   id: string;
+  type?: StateNodeType;
   initial: string;
   description?: string;
   context?: Record<string, unknown>;

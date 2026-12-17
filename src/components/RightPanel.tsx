@@ -92,7 +92,13 @@ export function RightPanel({
     setJsonDraft(text);
     try {
       const parsed = JSON.parse(text) as StateMachineConfig;
-      if (!parsed || typeof parsed !== 'object' || !parsed.id || !parsed.initial || !parsed.states) {
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        !parsed.id ||
+        !parsed.states ||
+        (parsed.type !== 'parallel' && !parsed.initial)
+      ) {
         setJsonError(t.jsonSchemaError);
         return;
       }
@@ -365,6 +371,11 @@ export function RightPanel({
                     <div className="mt-0.5 text-slate-800 dark:text-slate-200">
                       {log.from} → {log.to}
                     </div>
+                    {log.onDoneNote && (
+                      <div className="mt-1 inline-flex items-center rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">
+                        ⚡ {log.onDoneNote}
+                      </div>
+                    )}
                     {log.actions.length > 0 && (
                       <div className="mt-1 text-[10px] text-indigo-600 dark:text-indigo-400">
                         actions: {log.actions.join(', ')}

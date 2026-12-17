@@ -159,6 +159,8 @@ export interface Translations {
   nodeTypeFinal: string;
   nodeAsyncLabel: string;
   nodeInitialLabel: string;
+  nodeCapacityLabel: string;
+  nodeCapacityPlaceholder: string;
   nodeDescLabel: string;
   nodeAiPromptLabel: string;
   nodeAiPromptPlaceholder: string;
@@ -189,12 +191,26 @@ export interface Translations {
   simPausePlay: string;
   simStepBack: string;
   simStepBackTooltip: string;
+  simStepForward: string;
+  simStepForwardTooltip: string;
   simReset: string;
   simTrailLabel: string;
   simDoneMessage: (state: string) => string;
   simDoneHint: string;
   simNextEventsHint: string;
   simGuardBlocked: string;
+  simActiveRegionsLabel: string;
+  simRegionsActiveBadge: (count: number) => string;
+  simJoinProgress: (done: number, total: number, onDoneTarget?: string) => string;
+  simRegionDoneWaiting: string;
+  simContainerGlobalEvents: string;
+  simOnDoneBanner: (container: string, target: string) => string;
+  dockFocusAllRegionsBtn: string;
+  dockFocusThisRegionTooltip: string;
+  containerExpandTooltip: string;
+  containerCollapseTooltip: string;
+  containerParallelSummary: (regions: number, states: number) => string;
+  containerCompoundSummary: (states: number) => string;
   nodeEditBtnTooltip: string;
   edgeEditBtnTooltip: string;
   dockTabSimulate: string;
@@ -348,8 +364,8 @@ const ZH_CN: Translations = {
   toggleRightPanelExpand: '展开右侧编辑器/仿真面板',
   undoTooltip: '撤销 (Cmd/Ctrl+Z)',
   redoTooltip: '重做 (Cmd/Ctrl+Shift+Z / Ctrl+Y)',
-  navBackTooltip: '后退到上一个思路 (Alt+← / Cmd+[)',
-  navForwardTooltip: '前进到下一个思路 (Alt+→ / Cmd+])',
+  navBackTooltip: '后退：上一个仿真步 / 节点 / 思路 (Alt+← / Cmd+[)',
+  navForwardTooltip: '前进：下一个仿真步 / 节点 / 思路 (Alt+→ / Cmd+])',
   undoBtnAction: '撤销',
   toastUndone: '已撤销上一步修改',
   toastRedone: '已重做修改',
@@ -374,7 +390,7 @@ const ZH_CN: Translations = {
   toastCreated: (id) => `已创建思路 ${id}`,
   toastTemplateImported: (title) => `已导入工程模板：${title}`,
   toastDeleted: (id) => `已删除 ${id}`,
-  toastDemosReset: '已恢复 3 个预设复杂工程模板',
+  toastDemosReset: '已恢复 4 个预设工程模板',
   toastMcpUpdated: (id) => `AI MCP 刚刚更新了 ${id}，画布已实时同步`,
   toastCopiedDiffDesktop: '已复制 Diff 与最终 JSON；保存后本机 Codex/Claude 也可通过 MCP 直接读取',
   toastCopiedDiffWeb: '已复制修改 Diff 与最终 JSON，直接粘贴给 Codex / Claude 即可同步',
@@ -382,7 +398,7 @@ const ZH_CN: Translations = {
   toastSnapshotRestored: '已回滚至选定历史快照',
 
   sidebarTitle: '思路库',
-  sidebarResetDemosTitle: '恢复 3 个预设工程模板',
+  sidebarResetDemosTitle: '恢复 4 个预设工程模板',
   sidebarNew: '新建',
   sidebarBlankPlaceholder: '输入空白思路标题...',
   sidebarCreate: '创建',
@@ -437,6 +453,8 @@ const ZH_CN: Translations = {
   nodeTypeFinal: 'final（终态）',
   nodeAsyncLabel: '异步状态 (isAsync)',
   nodeInitialLabel: '设为初始状态',
+  nodeCapacityLabel: '并发容量上限 (meta.capacity)',
+  nodeCapacityPlaceholder: '例如：max 4 workers 或 4',
   nodeDescLabel: '业务含义描述',
   nodeAiPromptLabel: '给 AI 的节点提示词备注 (meta.aiPrompt)',
   nodeAiPromptPlaceholder: '写下给 Codex / Claude 的具体要求（如：超时必须幂等查单、失败需上报监控告警）...',
@@ -464,13 +482,30 @@ const ZH_CN: Translations = {
   simAutoPlay: '一键演示主流程',
   simPausePlay: '暂停演示',
   simStepBack: '返回上一步',
-  simStepBackTooltip: '退回到上一个仿真状态，尝试其他分支',
+  simStepBackTooltip: '退回到上一个仿真状态 (Cmd/Ctrl+Z 或 Alt+←)',
+  simStepForward: '前进下一步',
+  simStepForwardTooltip: '前进到下一步已走过的仿真状态 (Cmd/Ctrl+Shift+Z 或 Alt+→)',
   simReset: '重来',
   simTrailLabel: '已走路径：',
   simDoneMessage: (state) => `已到达终态「${state}」，本轮闭环推演完成！`,
   simDoneHint: '可在下方或右侧切换 Guard 开关，点击“重来”体验异常/重试分支',
   simNextEventsHint: '下一步可触发事件（点击下方按钮，或直接点击画布上的绿色高亮连线）：',
   simGuardBlocked: '(Guard 拦截)',
+  simActiveRegionsLabel: '并发激活区域：',
+  simRegionsActiveBadge: (count) => `${count} 个区域并发激活`,
+  simJoinProgress: (done, total, onDoneTarget) =>
+    onDoneTarget
+      ? `汇合进度：已完成 ${done}/${total} 个区域（全部到达 final 后触发 onDone → ${onDoneTarget}）`
+      : `并发进度：已完成 ${done}/${total} 个区域`,
+  simRegionDoneWaiting: '本区域已完成，等待其他区域汇合',
+  simContainerGlobalEvents: '容器级全局事件：',
+  simOnDoneBanner: (container, target) => `⚡ onDone 汇合触发：${container} 全部区域完成 → ${target}`,
+  dockFocusAllRegionsBtn: '全部区域',
+  dockFocusThisRegionTooltip: '放大定位到此区域',
+  containerExpandTooltip: '展开容器内的子状态',
+  containerCollapseTooltip: '折叠容器以保持大图简洁',
+  containerParallelSummary: (regions, states) => `并行容器：${regions} 个并发区域，共 ${states} 个子状态`,
+  containerCompoundSummary: (states) => `嵌套容器：包含 ${states} 个子状态`,
   nodeEditBtnTooltip: '编辑此节点',
   edgeEditBtnTooltip: '编辑此连线',
   dockTabSimulate: '仿真控制',
@@ -544,7 +579,7 @@ const ZH_CN: Translations = {
   overviewIntroSuffix: '，全量功能永久免费开源。',
   overviewEnterStudio: '进入可视化工作台',
   overviewMcpSetup: 'AI 工具 MCP 挂载配置（Codex / Claude / Cursor）',
-  overviewTemplatesHeading: '开箱即用的 3 个复杂工程状态机模板（点击立即在画布仿真）',
+  overviewTemplatesHeading: '开箱即用的 4 个复杂工程状态机模板（含并行 Statechart，点击立即仿真）',
   overviewOpenAndSim: '打开并仿真推演',
   overviewFeatures: [
     {
@@ -669,8 +704,8 @@ const YUE: Translations = {
   toggleRightPanelExpand: '打開右邊編輯/仿真面板',
   undoTooltip: '復原 (Cmd/Ctrl+Z)',
   redoTooltip: '重做 (Cmd/Ctrl+Shift+Z / Ctrl+Y)',
-  navBackTooltip: '返去上一個思路 (Alt+← / Cmd+[)',
-  navForwardTooltip: '去下一個思路 (Alt+→ / Cmd+])',
+  navBackTooltip: '後退：上一個仿真步 / 節點 / 思路 (Alt+← / Cmd+[)',
+  navForwardTooltip: '前進：下一個仿真步 / 節點 / 思路 (Alt+→ / Cmd+])',
   undoBtnAction: '復原',
   toastUndone: '已經復原上一步改動',
   toastRedone: '已經重做改動',
@@ -695,7 +730,7 @@ const YUE: Translations = {
   toastCreated: (id) => `已經開咗新思路 ${id}`,
   toastTemplateImported: (title) => `已經匯入工程範本：${title}`,
   toastDeleted: (id) => `已經刪除 ${id}`,
-  toastDemosReset: '已經還原返 3 個預設複雜工程範本',
+  toastDemosReset: '已經還原返 4 個預設複雜工程範本',
   toastMcpUpdated: (id) => `AI MCP 啱啱改咗 ${id}，畫布已經即時同步`,
   toastCopiedDiffDesktop: '已經複製 Diff 同最終 JSON；儲存後本機 Codex/Claude 亦可以直接經 MCP 讀取',
   toastCopiedDiffWeb: '已經複製改動 Diff 同最終 JSON，直接貼畀 Codex / Claude 就同步到',
@@ -703,7 +738,7 @@ const YUE: Translations = {
   toastSnapshotRestored: '已經還原返去揀定嘅歷史快照',
 
   sidebarTitle: '思路庫',
-  sidebarResetDemosTitle: '還原 3 個預設工程範本',
+  sidebarResetDemosTitle: '還原 4 個預設工程範本',
   sidebarNew: '新增',
   sidebarBlankPlaceholder: '輸入空白思路標題...',
   sidebarCreate: '建立',
@@ -758,6 +793,8 @@ const YUE: Translations = {
   nodeTypeFinal: 'final（終態）',
   nodeAsyncLabel: '非同步狀態 (isAsync)',
   nodeInitialLabel: '設做初始狀態',
+  nodeCapacityLabel: '並發容量上限 (meta.capacity)',
+  nodeCapacityPlaceholder: '例如：max 4 workers 或者 4',
   nodeDescLabel: '業務含義描述',
   nodeAiPromptLabel: '畀 AI 嘅節點提示詞備註 (meta.aiPrompt)',
   nodeAiPromptPlaceholder: '寫低畀 Codex / Claude 嘅具體要求（例如：超時一定要冪等查單、失敗要發告警）...',
@@ -785,13 +822,30 @@ const YUE: Translations = {
   simAutoPlay: '一鍵示範主流程',
   simPausePlay: '暫停示範',
   simStepBack: '返上一步',
-  simStepBackTooltip: '退返上一個仿真狀態，試下其他分支',
+  simStepBackTooltip: '退返上一個仿真狀態 (Cmd/Ctrl+Z 或 Alt+←)',
+  simStepForward: '行前一步',
+  simStepForwardTooltip: '前進返去下一步仿真狀態 (Cmd/Ctrl+Shift+Z 或 Alt+→)',
   simReset: '重來',
   simTrailLabel: '行過路徑：',
   simDoneMessage: (state) => `已經去到終態「${state}」，呢轉閉環推演搞掂！`,
   simDoneHint: '可以喺下面或者右邊撥下 Guard 開關，撳「重來」試下異常/重試分支',
   simNextEventsHint: '下一步可以觸發嘅事件（撳下面掣，或者直接撳畫布條綠色高亮連線）：',
   simGuardBlocked: '(Guard 截住咗)',
+  simActiveRegionsLabel: '並發激活區域：',
+  simRegionsActiveBadge: (count) => `${count} 個區域並發激活`,
+  simJoinProgress: (done, total, onDoneTarget) =>
+    onDoneTarget
+      ? `匯合進度：搞掂咗 ${done}/${total} 個區域（全部到 final 自動觸發 onDone → ${onDoneTarget}）`
+      : `並發進度：搞掂咗 ${done}/${total} 個區域`,
+  simRegionDoneWaiting: '呢個區域搞掂咗，等緊其他區域匯合',
+  simContainerGlobalEvents: '容器級全局事件：',
+  simOnDoneBanner: (container, target) => `⚡ onDone 匯合觸發：${container} 所有區域完成 → ${target}`,
+  dockFocusAllRegionsBtn: '全部區域',
+  dockFocusThisRegionTooltip: '放大定位去呢個區域',
+  containerExpandTooltip: '展開容器入面嘅子狀態',
+  containerCollapseTooltip: '摺疊容器等大圖更清晰',
+  containerParallelSummary: (regions, states) => `並行容器：${regions} 個並發區域，共 ${states} 個子狀態`,
+  containerCompoundSummary: (states) => `嵌套容器：包含 ${states} 個子狀態`,
   nodeEditBtnTooltip: '編輯呢個節點',
   edgeEditBtnTooltip: '編輯呢條連線',
   dockTabSimulate: '仿真控制',
@@ -865,7 +919,7 @@ const YUE: Translations = {
   overviewIntroSuffix: '，所有功能永久免費開源。',
   overviewEnterStudio: '入去可視化工作枱',
   overviewMcpSetup: 'AI 工具 MCP 掛載設定（Codex / Claude / Cursor）',
-  overviewTemplatesHeading: '即開即用嘅 3 個複雜工程狀態機範本（撳一下即刻入畫布仿真）',
+  overviewTemplatesHeading: '即開即用嘅 4 個複雜工程狀態機範本（包並行 Statechart，撳一下即刻仿真）',
   overviewOpenAndSim: '打開兼即刻仿真',
   overviewFeatures: [
     {
@@ -990,8 +1044,8 @@ const EN: Translations = {
   toggleRightPanelExpand: 'Expand Inspector Panel',
   undoTooltip: 'Undo (Cmd/Ctrl+Z)',
   redoTooltip: 'Redo (Cmd/Ctrl+Shift+Z / Ctrl+Y)',
-  navBackTooltip: 'Previous Idea (Alt+← / Cmd+[)',
-  navForwardTooltip: 'Next Idea (Alt+→ / Cmd+])',
+  navBackTooltip: 'Back: previous step, node, or idea (Alt+← / Cmd+[)',
+  navForwardTooltip: 'Forward: next step, node, or idea (Alt+→ / Cmd+])',
   undoBtnAction: 'Undo',
   toastUndone: 'Undid last change',
   toastRedone: 'Redid change',
@@ -1016,7 +1070,7 @@ const EN: Translations = {
   toastCreated: (id) => `Created idea ${id}`,
   toastTemplateImported: (title) => `Imported template: ${title}`,
   toastDeleted: (id) => `Deleted ${id}`,
-  toastDemosReset: 'Restored 3 preset engineering templates',
+  toastDemosReset: 'Restored 4 preset engineering templates',
   toastMcpUpdated: (id) => `AI MCP updated ${id} — canvas synced live`,
   toastCopiedDiffDesktop: 'Copied Diff & JSON. After saving, Codex/Claude can also read it directly via MCP.',
   toastCopiedDiffWeb: 'Copied Diff & final JSON — paste directly into Codex / Claude to sync.',
@@ -1024,7 +1078,7 @@ const EN: Translations = {
   toastSnapshotRestored: 'Restored selected snapshot',
 
   sidebarTitle: 'Ideas',
-  sidebarResetDemosTitle: 'Restore 3 preset engineering templates',
+  sidebarResetDemosTitle: 'Restore 4 preset engineering templates',
   sidebarNew: 'New',
   sidebarBlankPlaceholder: 'New blank idea title...',
   sidebarCreate: 'Create',
@@ -1079,6 +1133,8 @@ const EN: Translations = {
   nodeTypeFinal: 'final (terminal)',
   nodeAsyncLabel: 'Async state (isAsync)',
   nodeInitialLabel: 'Set as initial state',
+  nodeCapacityLabel: 'Concurrency Limit (meta.capacity)',
+  nodeCapacityPlaceholder: 'e.g. max 4 workers or 4',
   nodeDescLabel: 'Business Description',
   nodeAiPromptLabel: 'AI Prompt Note (meta.aiPrompt)',
   nodeAiPromptPlaceholder: 'Leave instructions for Codex / Claude (e.g. must reconcile idempotently on timeout, emit metrics)...',
@@ -1106,13 +1162,30 @@ const EN: Translations = {
   simAutoPlay: 'Auto-Play Happy Path',
   simPausePlay: 'Pause Demo',
   simStepBack: 'Step Back',
-  simStepBackTooltip: 'Return to previous simulated state to test another branch',
+  simStepBackTooltip: 'Return to previous simulated state (Cmd/Ctrl+Z or Alt+←)',
+  simStepForward: 'Step Forward',
+  simStepForwardTooltip: 'Advance to next simulated state (Cmd/Ctrl+Shift+Z or Alt+→)',
   simReset: 'Reset',
   simTrailLabel: 'Path:',
   simDoneMessage: (state) => `Reached terminal state "${state}" — simulation complete!`,
   simDoneHint: 'Toggle Guards below or in the right panel and click Reset to test error & retry branches.',
   simNextEventsHint: 'Next triggerable events (click a button below, or click any green active edge on canvas):',
   simGuardBlocked: '(Guard blocked)',
+  simActiveRegionsLabel: 'Active Regions:',
+  simRegionsActiveBadge: (count) => `${count} regions active`,
+  simJoinProgress: (done, total, onDoneTarget) =>
+    onDoneTarget
+      ? `Join progress: ${done}/${total} regions done (triggers onDone → ${onDoneTarget})`
+      : `Parallel progress: ${done}/${total} regions done`,
+  simRegionDoneWaiting: 'Finished — waiting for other regions',
+  simContainerGlobalEvents: 'Container-level events:',
+  simOnDoneBanner: (container, target) => `⚡ onDone joined: all regions in ${container} finished → ${target}`,
+  dockFocusAllRegionsBtn: 'All Regions',
+  dockFocusThisRegionTooltip: 'Zoom to this region',
+  containerExpandTooltip: 'Expand nested child states',
+  containerCollapseTooltip: 'Collapse container for compact overview',
+  containerParallelSummary: (regions, states) => `Parallel container: ${regions} concurrent regions, ${states} states`,
+  containerCompoundSummary: (states) => `Compound container: ${states} nested states`,
   nodeEditBtnTooltip: 'Edit this state',
   edgeEditBtnTooltip: 'Edit this transition',
   dockTabSimulate: 'Simulate',
@@ -1186,7 +1259,7 @@ const EN: Translations = {
   overviewIntroSuffix: ' — 100% free & open source.',
   overviewEnterStudio: 'Open Visual Studio',
   overviewMcpSetup: 'AI MCP Setup (Codex / Claude / Cursor)',
-  overviewTemplatesHeading: '3 Production-Grade Preset Templates (Click to Simulate Immediately)',
+  overviewTemplatesHeading: '4 Production-Grade Preset Templates (incl. Parallel Statechart — Click to Simulate)',
   overviewOpenAndSim: 'Open & Simulate',
   overviewFeatures: [
     {

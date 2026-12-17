@@ -28,6 +28,7 @@ import {
   Copy,
   Download,
   Eye,
+  Gauge,
   GitBranch,
   Info,
   LayoutGrid,
@@ -39,6 +40,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Redo2,
   RotateCcw,
   Send,
   Shield,
@@ -69,13 +71,52 @@ import {
   type StudioEdge,
   type StudioNode,
 } from '../lib/layout';
-import type { AvailableEvent, SimLogEntry } from '../lib/simulator';
+import type { AvailableEvent, SimLogEntry, SimOnDoneEvent } from '../lib/simulator';
+import {
+  collectStateIndex,
+  formatCapacity,
+  getParentEntryByPath,
+  getStateByPath,
+  hasNestedStates,
+  resolveTargetPath,
+  shortStateName,
+} from '../lib/stateTree';
 import { useI18n } from '../lib/i18n';
+import { ContainerNode } from './ContainerNode';
 import { StateNode } from './StateNode';
 import { TransitionEdge } from './TransitionEdge';
 
-const nodeTypes = { stateNode: StateNode };
+const nodeTypes = { stateNode: StateNode, containerNode: ContainerNode };
 const edgeTypes = { transitionEdge: TransitionEdge };
+
+const REGION_DOT_COLORS = [
+  'bg-sky-500',
+  'bg-violet-500',
+  'bg-amber-500',
+  'bg-teal-500',
+  'bg-rose-500',
+  'bg-indigo-500',
+];
+
+const REGION_CARD_BORDERS = [
+  'border-sky-500/30 dark:border-sky-500/30',
+  'border-violet-500/30 dark:border-violet-500/30',
+  'border-amber-500/30 dark:border-amber-500/30',
+  'border-teal-500/30 dark:border-teal-500/30',
+  'border-rose-500/30 dark:border-rose-500/30',
+  'border-indigo-500/30 dark:border-indigo-500/30',
+];
+
+function getNodeAbsPos(n: StudioNode): { x: number; y: number } {
+  return n.data.absPosition ?? n.position;
+}
+
+function getNodeDims(n: StudioNode): { width: number; height: number } {
+  if (n.type === 'containerNode') {
+    return { width: n.data.width, height: n.data.height };
+  }
+  return { width: NODE_WIDTH, height: NODE_HEIGHT };
+}
 
 interface CanvasWorkspaceProps {
   theme: ThemeMode;
@@ -84,17 +125,30 @@ interface CanvasWorkspaceProps {
   health: HealthReport | null;
   isSimulateMode: boolean;
   simActiveState: string | null;
+  simActivePaths: Set<string>;
+  simActiveLeafPaths: string[];
+  simLastOnDone: SimOnDoneEvent | null;
   simDone: boolean;
   simVisitedStates: Set<string>;
   simEvents: AvailableEvent[];
   simGuardValues: Record<string, boolean>;
   simLogs: SimLogEntry[];
   simCanStepBack: boolean;
+  simCanStepForward: boolean;
   onSimToggleGuard: (guard: string, val: boolean) => void;
   onSimSendEvent: (rawEvent: string, displayLabel?: string) => void;
   onSimStartFrom: (stateId: string) => void;
   onSimStepBack: () => void;
+  onSimStepForward: () => void;
   onSimReset: () => void;
+  onRegisterCanvasNav?: (nav: {
+    canBack: () => boolean;
+    canForward: () => boolean;
+    back: () => boolean;
+    forward: () => boolean;
+    hasBack: boolean;
+    hasForward: boolean;
+  }) => void;
   onChangeMachine: (next: StateMachineConfig) => void;
 }
 
@@ -119,17 +173,23 @@ function CanvasInner({
   health,
   isSimulateMode,
   simActiveState,
+  simActivePaths,
+  simActiveLeafPaths,
+  simLastOnDone,
   simDone,
   simVisitedStates,
   simEvents,
   simGuardValues,
   simLogs,
   simCanStepBack,
+  simCanStepForward,
   onSimToggleGuard,
   onSimSendEvent,
   onSimStartFrom,
   onSimStepBack,
+  onSimStepForward,
   onSimReset,
+  onRegisterCanvasNav,
   onChangeMachine,
 }: CanvasWorkspaceProps) {
   const { t } = useI18n();
@@ -137,6 +197,7 @@ function CanvasInner({
   const [edges, setEdges, onEdgesChange] = useEdgesState<StudioEdge>([]);
   const [layoutDirection, setLayoutDirection] = useState<LayoutDirection>('DOWN');
   const [labelDensity, setLabelDensity] = useState<LabelDensity>('compact');
+  const [collapsedContainers, setCollapsedContainers] = useState<Set<string>>(() => new Set());
   const [hoveredStateId, setHoveredStateId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [selectedStateId, setSelectedStateId] = useState<string | null>(null);
@@ -190,6 +251,81 @@ function CanvasInner({
   const skipCameraForStateRef = useRef<string | null>(null);
   const lastFollowedSimStateRef = useRef<string | null>(null);
 
+  const stateIndex = useMemo(() => collectStateIndex(machine), [machine]);
+  const allStateIds = stateIndex.paths;
+  const isHierarchicalMachine = useMemo(() => hasNestedStates(machine), [machine]);
+
+  // Intra-canvas state/region navigation history so ← / → (Alt+← / Alt+→ / Cmd+[ / Cmd+] / mouse side buttons)
+  // always work seamlessly while inspecting states inside a single machine!
+  const [navHistoryBack, setNavHistoryBack] = useState<string[]>([]);
+  const [navHistoryForward, setNavHistoryForward] = useState<string[]>([]);
+  const navBackRef = useRef<string[]>(navHistoryBack);
+  navBackRef.current = navHistoryBack;
+  const navForwardRef = useRef<string[]>(navHistoryForward);
+  navForwardRef.current = navHistoryForward;
+  const selectedStateIdRef = useRef<string | null>(selectedStateId);
+  selectedStateIdRef.current = selectedStateId;
+
+  const handleToggleContainerCollapse = useCallback((statePath: string) => {
+    setCollapsedContainers((prev) => {
+      const next = new Set(prev);
+      if (next.has(statePath)) next.delete(statePath);
+      else next.add(statePath);
+      return next;
+    });
+  }, []);
+
+  // Primary focus path for simulation camera:
+  // - single active leaf -> that leaf path
+  // - multiple active leaves (parallel) -> deepest common ancestor container (or null if root machine itself is parallel)
+  const primarySimFocusPath = useMemo(() => {
+    if (!isSimulateMode || simActiveLeafPaths.length === 0) return null;
+    if (simActiveLeafPaths.length === 1) return simActiveLeafPaths[0]!;
+    const splitPaths = simActiveLeafPaths.map((p) => p.split('.'));
+    const first = splitPaths[0]!;
+    const common: string[] = [];
+    for (let i = 0; i < first.length; i++) {
+      const seg = first[i]!;
+      if (splitPaths.every((sp) => sp[i] === seg)) {
+        common.push(seg);
+      } else {
+        break;
+      }
+    }
+    return common.length > 0 ? common.join('.') : null;
+  }, [isSimulateMode, simActiveLeafPaths]);
+
+  const isMultiRegionActive = isSimulateMode && simActiveLeafPaths.length > 1;
+  const simCameraKey = useMemo(() => {
+    if (!isSimulateMode || simActiveLeafPaths.length === 0) return null;
+    if (simActiveLeafPaths.length > 1) {
+      return primarySimFocusPath ? `parallel:${primarySimFocusPath}` : 'parallel:__root__';
+    }
+    return simActiveLeafPaths[0]!;
+  }, [isSimulateMode, simActiveLeafPaths, primarySimFocusPath]);
+
+  const isPathInsideParallel = useCallback(
+    (path: string | null): boolean => {
+      if (!path) return machine.type === 'parallel';
+      if (machine.type === 'parallel') return true;
+      let curr: string | null = path;
+      while (curr) {
+        const info = stateIndex.nodes.get(curr);
+        if (info?.effType === 'parallel') return true;
+        curr = info?.parent ?? null;
+      }
+      return false;
+    },
+    [machine.type, stateIndex],
+  );
+
+  const primarySimFocusPathRef = useRef(primarySimFocusPath);
+  primarySimFocusPathRef.current = primarySimFocusPath;
+  const simActiveLeafPathsRef = useRef(simActiveLeafPaths);
+  simActiveLeafPathsRef.current = simActiveLeafPaths;
+  const simActivePathsRef = useRef(simActivePaths);
+  simActivePathsRef.current = simActivePaths;
+
   // Clear stale hover/preview/selection whenever simulation steps or mode toggles so jumping
   // from an upstream node to a downstream node NEVER leaves the newly centered canvas dimmed!
   useEffect(() => {
@@ -201,12 +337,12 @@ function CanvasInner({
   // Sync rename input whenever editing node changes
   const editingNodeId = editTarget?.kind === 'node' ? editTarget.id : null;
   useEffect(() => {
-    setRenameDraft(editingNodeId ?? '');
+    setRenameDraft(editingNodeId ? shortStateName(editingNodeId) : '');
     setInlineEvent('');
     setInlineGuard('');
-    const otherStates = Object.keys(machine.states).filter((id) => id !== editingNodeId);
+    const otherStates = allStateIds.filter((id) => id !== editingNodeId);
     setInlineTarget(otherStates[0] ?? editingNodeId ?? '');
-  }, [editingNodeId, machine.states]);
+  }, [editingNodeId, allStateIds]);
 
   // Escape closes on-demand edit drawer or popovers cleanly
   useEffect(() => {
@@ -226,10 +362,10 @@ function CanvasInner({
 
   // Clear editTarget if the edited node/edge was deleted
   useEffect(() => {
-    if (editTarget?.kind === 'node' && !machine.states[editTarget.id]) {
+    if (editTarget?.kind === 'node' && !getStateByPath(machine, editTarget.id)) {
       setEditTarget(null);
     }
-  }, [editTarget, machine.states]);
+  }, [editTarget, machine]);
 
   // Stop auto-play if exiting simulate mode or reaching final state
   useEffect(() => {
@@ -253,15 +389,15 @@ function CanvasInner({
       const scoreEvent = (ev: AvailableEvent): number => {
         const tone = classifyEventTone(ev.event, ev.kind);
         const branch = ev.targets.find((t) => t.guardSatisfied);
-        const target = branch?.target ?? '';
-        const isSelf = target === simActiveState;
-        const unvisited = target && !simVisitedStates.has(target);
+        const targetPath = branch?.resolvedTargetPath ?? '';
+        const isSelf = targetPath === ev.sourcePath;
+        const unvisited = targetPath && !simVisitedStates.has(targetPath);
         let score = 0;
         if (tone === 'normal') score += 100;
         else if (tone === 'timeout') score += 20;
         if (unvisited) score += 50;
         if (!isSelf) score += 30;
-        if (machine.states[target]?.type === 'final' && tone === 'normal') score += 10;
+        if (getStateByPath(machine, targetPath)?.type === 'final' && tone === 'normal') score += 10;
         return score;
       };
 
@@ -297,10 +433,12 @@ function CanvasInner({
       let maxY = -Infinity;
 
       for (const n of graphNodes) {
-        minX = Math.min(minX, n.position.x);
-        minY = Math.min(minY, n.position.y);
-        maxX = Math.max(maxX, n.position.x + NODE_WIDTH);
-        maxY = Math.max(maxY, n.position.y + NODE_HEIGHT);
+        const abs = getNodeAbsPos(n);
+        const dims = getNodeDims(n);
+        minX = Math.min(minX, abs.x);
+        minY = Math.min(minY, abs.y);
+        maxX = Math.max(maxX, abs.x + dims.width);
+        maxY = Math.max(maxY, abs.y + dims.height);
       }
 
       for (const e of graphEdges) {
@@ -320,7 +458,9 @@ function CanvasInner({
         if (e.data?.isSelfLoop) {
           const src = graphNodes.find((n) => n.id === e.source);
           if (src) {
-            maxX = Math.max(maxX, src.position.x + NODE_WIDTH + 120);
+            const srcAbs = getNodeAbsPos(src);
+            const srcDims = getNodeDims(src);
+            maxX = Math.max(maxX, srcAbs.x + srcDims.width + 120);
           }
         }
       }
@@ -352,21 +492,101 @@ function CanvasInner({
   const focusNodeUpperThird = useCallback(
     (stateId: string, graphNodes?: StudioNode[], duration = 340) => {
       const list = graphNodes ?? nodesRef.current;
-      const target = list.find((n) => n.id === stateId);
+      // If a child inside a collapsed container is requested, fall back to its visible ancestor
+      let target = list.find((n) => n.id === stateId);
+      if (!target && stateId.includes('.')) {
+        const parts = stateId.split('.');
+        for (let i = parts.length - 1; i >= 1; i--) {
+          const ancestor = parts.slice(0, i).join('.');
+          target = list.find((n) => n.id === ancestor);
+          if (target) break;
+        }
+      }
       const container = canvasContainerRef.current;
       if (!target || !container) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w <= 0 || h <= 0) return;
 
+      const abs = getNodeAbsPos(target);
+      const dims = getNodeDims(target);
+
+      if (target.type === 'containerNode' && !target.data.isCollapsed) {
+        // Fit the entire container comfortably (even wide 5+ region parallel containers!) so all regions remain visible side-by-side
+        const fitZoom = Math.min((w - 56) / dims.width, (h - 64) / dims.height);
+        const zoom = Math.min(0.98, Math.max(0.18, fitZoom));
+        const gx = abs.x + dims.width / 2;
+        const gy = abs.y + dims.height / 2;
+        const x = w * 0.5 - gx * zoom;
+        const y = h * 0.48 - gy * zoom;
+        void setViewport({ x, y, zoom }, { duration });
+        return;
+      }
+
       const zoom = Math.min(1.06, Math.max(0.84, Math.min(w / 760, h / 460)));
-      const gx = target.position.x + NODE_WIDTH / 2;
-      const gy = target.position.y + NODE_HEIGHT / 2;
+      const gx = abs.x + dims.width / 2;
+      const gy = abs.y + dims.height / 2;
       const x = w * 0.5 - gx * zoom;
       const y = h * (1 / 3) - gy * zoom;
       void setViewport({ x, y, zoom }, { duration });
     },
     [setViewport],
+  );
+
+  /**
+   * Focuses the active simulation view:
+   * - For parallel states (`simActiveLeafPaths.length > 1`), ALWAYS fits ALL active regions
+   *   (the common parallel container if one exists, or the union bounding box of all active region nodes for root-parallel machines).
+   * - For single active states, centers that state at upper 1/3.
+   */
+  const focusActiveSimulationView = useCallback(
+    (graphNodes?: StudioNode[], duration = 340) => {
+      const list = graphNodes ?? nodesRef.current;
+      const focusPath = primarySimFocusPathRef.current;
+      const activeLeaves = simActiveLeafPathsRef.current;
+      const activeSet = simActivePathsRef.current;
+
+      if (focusPath) {
+        focusNodeUpperThird(focusPath, list, duration);
+        return;
+      }
+
+      if (activeLeaves.length > 1 && list.length > 0) {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+
+        for (const n of list) {
+          if (!activeSet.has(n.id)) continue;
+          const abs = getNodeAbsPos(n);
+          const dims = getNodeDims(n);
+          minX = Math.min(minX, abs.x);
+          minY = Math.min(minY, abs.y);
+          maxX = Math.max(maxX, abs.x + dims.width);
+          maxY = Math.max(maxY, abs.y + dims.height);
+        }
+
+        if (Number.isFinite(minX)) {
+          const pad = 28;
+          void fitBounds(
+            {
+              x: minX - pad,
+              y: minY - pad,
+              width: Math.max(260, maxX - minX + pad * 2),
+              height: Math.max(200, maxY - minY + pad * 2),
+            },
+            { padding: 0.05, duration },
+          );
+          return;
+        }
+      }
+
+      if (activeLeaves[0]) {
+        focusNodeUpperThird(activeLeaves[0], list, duration);
+      }
+    },
+    [focusNodeUpperThird, fitBounds],
   );
 
   const runLayout = useCallback(
@@ -381,6 +601,7 @@ function CanvasInner({
         health: null,
         simActiveState: null,
         simVisitedStates: undefined,
+        collapsedContainers,
         layoutDirection: direction,
         labelDensity,
         forceElkLayout: forceElk,
@@ -392,7 +613,16 @@ function CanvasInner({
         const prevById = new Map(prev.map((n) => [n.id, n]));
         return result.nodes.map((nextNode) => {
           const existing = prevById.get(nextNode.id);
-          return existing?.measured ? { ...nextNode, measured: existing.measured } : nextNode;
+          // For containers whose dimensions changed (collapse/expand), let ReactFlow re-measure cleanly
+          if (
+            existing?.measured &&
+            existing.type === nextNode.type &&
+            existing.initialWidth === nextNode.initialWidth &&
+            existing.initialHeight === nextNode.initialHeight
+          ) {
+            return { ...nextNode, measured: existing.measured };
+          }
+          return nextNode;
         });
       });
       setEdges(result.edges);
@@ -410,15 +640,15 @@ function CanvasInner({
       if (shouldFit || needsFitRef.current) {
         needsFitRef.current = false;
         requestAnimationFrame(() => {
-          if (isSimulateModeRef.current && simActiveStateRef.current) {
-            focusNodeUpperThird(simActiveStateRef.current, result.nodes, 300);
+          if (isSimulateModeRef.current && simActiveLeafPathsRef.current.length > 0) {
+            focusActiveSimulationView(result.nodes, 300);
           } else {
             fitFullGraphRef.current(result.nodes, result.edges, 260);
           }
         });
       }
     },
-    [machine, labelDensity, setNodes, setEdges, focusNodeUpperThird],
+    [machine, collapsedContainers, labelDensity, setNodes, setEdges, focusActiveSimulationView],
   );
 
   useEffect(() => {
@@ -429,6 +659,9 @@ function CanvasInner({
       setSelectedStateId(null);
       setSelectedEdge(null);
       setEditTarget(null);
+      setCollapsedContainers(new Set());
+      setNavHistoryBack([]);
+      setNavHistoryForward([]);
     }
     void runLayout(layoutDirection, false, false);
   }, [runLayout, layoutDirection, machine.id]);
@@ -444,19 +677,29 @@ function CanvasInner({
       setDockCollapsed(false);
       setDockTab('simulate');
 
-      if (selectedStateId && machine.states[selectedStateId]) {
-        // Selected node in Design Mode: start simulation from this node AND preserve viewport pan/zoom
-        skipCameraForStateRef.current = selectedStateId;
-        lastFollowedSimStateRef.current = selectedStateId;
-        if (simActiveState !== selectedStateId) {
+      if (selectedStateId && getStateByPath(machine, selectedStateId)) {
+        const startsInParallel = isPathInsideParallel(selectedStateId);
+        if (startsInParallel) {
+          // Parallel statechart: ALWAYS fit all active regions so the user never sees only the one clicked node
+          skipCameraForStateRef.current = null;
+          lastFollowedSimStateRef.current = null;
+        } else {
+          // Flat / single-leaf state: preserve Design viewport pan/zoom while starting from the selected node
+          skipCameraForStateRef.current = selectedStateId;
+          lastFollowedSimStateRef.current = selectedStateId;
+        }
+        if (!simActivePaths.has(selectedStateId)) {
           onSimStartFrom(selectedStateId);
         }
-      } else if (simLogs.length > 0 || (simActiveState && simActiveState !== machine.initial)) {
-        // Already have an active simulation state in progress: preserve viewport pan/zoom
-        skipCameraForStateRef.current = simActiveState ?? machine.initial;
-        lastFollowedSimStateRef.current = simActiveState;
+      } else if (
+        !isMultiRegionActive &&
+        (simLogs.length > 0 || (simActiveState && !simActivePaths.has(machine.initial)))
+      ) {
+        // Flat machine already mid-simulation: preserve viewport pan/zoom
+        skipCameraForStateRef.current = primarySimFocusPath ?? simActiveState ?? machine.initial;
+        lastFollowedSimStateRef.current = primarySimFocusPath ?? simActiveState;
       } else {
-        // Fresh entry with no selected/active node: glide to initial start node at upper 1/3 center
+        // Fresh entry OR parallel machine: fit all active regions / glide to initial start node
         skipCameraForStateRef.current = null;
         lastFollowedSimStateRef.current = null;
       }
@@ -476,27 +719,41 @@ function CanvasInner({
 
   const hasLayoutNodes = nodes.length > 0;
 
-  // Auto-follow the active state node to upper 1/3 horizontal center whenever simulation steps
+  // Auto-follow the active state node (or fit ALL active regions for parallel states) whenever simulation enters/steps
   useEffect(() => {
-    if (!isSimulateMode || !simActiveState || !hasLayoutNodes) return;
+    if (!isSimulateMode || !simCameraKey || !hasLayoutNodes) return;
 
-    if (skipCameraForStateRef.current !== null) {
-      if (simActiveState === skipCameraForStateRef.current) {
+    // For parallel states (>1 active leaf), NEVER skip camera fitting — always ensure every active region is visible!
+    if (isMultiRegionActive) {
+      skipCameraForStateRef.current = null;
+    } else if (skipCameraForStateRef.current !== null) {
+      if (
+        primarySimFocusPath === skipCameraForStateRef.current ||
+        simActivePaths.has(skipCameraForStateRef.current)
+      ) {
         skipCameraForStateRef.current = null;
-        lastFollowedSimStateRef.current = simActiveState;
+        lastFollowedSimStateRef.current = simCameraKey;
       }
-      // Preserve current viewport pan & zoom while settling on preserved/selected state
+      // Preserve current viewport pan & zoom while settling on preserved/selected flat state
       return;
     }
 
-    if (lastFollowedSimStateRef.current === simActiveState) return;
-    lastFollowedSimStateRef.current = simActiveState;
+    if (lastFollowedSimStateRef.current === simCameraKey) return;
 
     const timer = setTimeout(() => {
-      focusNodeUpperThird(simActiveState, nodesRef.current, 360);
+      lastFollowedSimStateRef.current = simCameraKey;
+      focusActiveSimulationView(nodesRef.current, 360);
     }, 90);
     return () => clearTimeout(timer);
-  }, [isSimulateMode, simActiveState, hasLayoutNodes, focusNodeUpperThird]);
+  }, [
+    isSimulateMode,
+    simCameraKey,
+    isMultiRegionActive,
+    primarySimFocusPath,
+    simActivePaths,
+    hasLayoutNodes,
+    focusActiveSimulationView,
+  ]);
 
   const toggleDirection = () => {
     const nextDir: LayoutDirection = layoutDirection === 'DOWN' ? 'RIGHT' : 'DOWN';
@@ -506,16 +763,22 @@ function CanvasInner({
 
   const handleNodeDragStop: OnNodeDrag<StudioNode> = useCallback(
     (_event, draggedNode) => {
+      // Hierarchical statecharts stay ELK-aligned (nodes are non-draggable so dragging anywhere pans cleanly!)
+      if (hasNestedStates(machine)) return;
       const next = structuredClone(machine);
-      const st = next.states[draggedNode.id];
-      if (!st) return;
-      st.meta = {
-        ...(st.meta ?? {}),
-        position: {
-          x: Math.round(draggedNode.position.x),
-          y: Math.round(draggedNode.position.y),
-        },
-      };
+      // Persist ALL nodes' current positions together so a single drag stays put AND Cmd/Ctrl+Z cleanly restores it!
+      for (const n of nodesRef.current) {
+        const st = getStateByPath(next, n.id);
+        if (!st) continue;
+        const pos = n.id === draggedNode.id ? draggedNode.position : n.position;
+        st.meta = {
+          ...(st.meta ?? {}),
+          position: {
+            x: Math.round(pos.x),
+            y: Math.round(pos.y),
+          },
+        };
+      }
       onChangeMachine(next);
     },
     [machine, onChangeMachine],
@@ -539,12 +802,18 @@ function CanvasInner({
     if (!eventKey) return;
 
     const next = structuredClone(machine);
-    const src = next.states[pendingConn.source];
+    const src = getStateByPath(next, pendingConn.source);
     if (!src) return;
     src.on = src.on ?? {};
 
+    // Use short sibling key if source and target share the same parent; otherwise use full path
+    const srcParent = stateIndex.nodes.get(pendingConn.source)?.parent ?? null;
+    const tgtParent = stateIndex.nodes.get(pendingConn.target)?.parent ?? null;
+    const targetValue =
+      srcParent === tgtParent ? shortStateName(pendingConn.target) : pendingConn.target;
+
     const newTargetObj: TransitionTarget = {
-      target: pendingConn.target,
+      target: targetValue,
     };
     if (newEventGuard.trim()) newTargetObj.guard = newEventGuard.trim();
     const acts = newEventActions
@@ -600,47 +869,92 @@ function CanvasInner({
   const updateEditingNode = (updater: (node: StateNodeConfig) => void) => {
     if (!editingNodeId) return;
     const next = structuredClone(machine);
-    const st = next.states[editingNodeId];
+    const st = getStateByPath(next, editingNodeId);
     if (!st) return;
     updater(st);
     onChangeMachine(next);
   };
 
-  // Safe cascade rename of a state node (automatically updates initial + all incoming/outgoing targets!)
+  // Safe cascade rename of a state node (flat OR nested! Updates parent.initial & incoming targets)
   const handleRenameEditingState = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingNodeId) return;
+    const oldKey = shortStateName(editingNodeId);
     const clean = renameDraft
       .trim()
-      .toUpperCase()
-      .replace(/[^A-Z0-9_]+/g, '_');
-    if (!clean || clean === editingNodeId || machine.states[clean]) return;
+      .replace(/[^A-Za-z0-9_]+/g, '_');
+    if (!clean || clean === oldKey) return;
 
     const next = structuredClone(machine);
-    const rebuiltStates: Record<string, StateNodeConfig> = {};
-    for (const [k, v] of Object.entries(next.states)) {
-      const newKey = k === editingNodeId ? clean : k;
-      const remapMap = (map: Record<string, StateNodeConfig['on'] extends Record<string, infer V> | undefined ? V : never> | undefined) => {
-        if (!map) return;
-        for (const [ev, def] of Object.entries(map)) {
-          const list = normalizeTransitionList(def).map((tr) => ({
-            ...tr,
-            target: tr.target === editingNodeId ? clean : tr.target,
-          }));
-          map[ev] = list.length === 1 ? list[0]! : list;
+    const parentEntry = getParentEntryByPath(next, editingNodeId);
+    if (!parentEntry || parentEntry.parentStates[clean]) return;
+
+    const parentPath = editingNodeId.includes('.')
+      ? editingNodeId.slice(0, editingNodeId.lastIndexOf('.'))
+      : null;
+    const newPath = parentPath ? `${parentPath}.${clean}` : clean;
+
+    // Rebuild parent's states map preserving insertion order
+    const rebuilt: Record<string, StateNodeConfig> = {};
+    for (const [k, v] of Object.entries(parentEntry.parentStates)) {
+      rebuilt[k === oldKey ? clean : k] = v;
+    }
+    if (parentEntry.parentNode) {
+      parentEntry.parentNode.states = rebuilt;
+      if (parentEntry.parentNode.initial === oldKey) {
+        parentEntry.parentNode.initial = clean;
+      }
+    } else {
+      next.states = rebuilt;
+      if (next.initial === oldKey) {
+        next.initial = clean;
+      }
+    }
+
+    // Recursively remap transition targets pointing to the old key/path
+    const remapTransitionsInTree = (
+      statesMap: Record<string, StateNodeConfig> | undefined,
+      scopePath: string | null,
+    ) => {
+      if (!statesMap) return;
+      for (const [k, v] of Object.entries(statesMap)) {
+        const curPath = scopePath ? `${scopePath}.${k}` : k;
+        const remapDef = (def: StateNodeConfig['onDone']) => {
+          if (!def) return def;
+          const list = normalizeTransitionList(def).map((tr) => {
+            let nextTarget = tr.target;
+            if (scopePath === parentPath && tr.target === oldKey) {
+              nextTarget = clean;
+            } else if (tr.target === editingNodeId) {
+              nextTarget = newPath;
+            }
+            return { ...tr, target: nextTarget };
+          });
+          return list.length === 1 ? list[0]! : list;
+        };
+        if (v.on) {
+          for (const [ev, def] of Object.entries(v.on)) {
+            v.on[ev] = remapDef(def)!;
+          }
         }
-      };
-      remapMap(v.on);
-      remapMap(v.after);
-      rebuiltStates[newKey] = v;
-    }
-    next.states = rebuiltStates;
-    if (next.initial === editingNodeId) {
-      next.initial = clean;
-    }
+        if (v.after) {
+          for (const [ev, def] of Object.entries(v.after)) {
+            v.after[ev] = remapDef(def)!;
+          }
+        }
+        if (v.onDone) {
+          v.onDone = remapDef(v.onDone);
+        }
+        if (v.states) {
+          remapTransitionsInTree(v.states, curPath);
+        }
+      }
+    };
+    remapTransitionsInTree(next.states, null);
+
     onChangeMachine(next);
-    setSelectedStateId(clean);
-    setEditTarget({ kind: 'node', id: clean });
+    setSelectedStateId(newPath);
+    setEditTarget({ kind: 'node', id: newPath });
   };
 
   // Inline add outgoing transition directly inside Node Edit Drawer (no JSON needed!)
@@ -654,10 +968,15 @@ function CanvasInner({
     if (!evKey || !inlineTarget) return;
 
     const next = structuredClone(machine);
-    const st = next.states[editingNodeId];
+    const st = getStateByPath(next, editingNodeId);
     if (!st) return;
     st.on = st.on ?? {};
-    const branch: TransitionTarget = { target: inlineTarget };
+
+    const srcParent = stateIndex.nodes.get(editingNodeId)?.parent ?? null;
+    const tgtParent = stateIndex.nodes.get(inlineTarget)?.parent ?? null;
+    const targetVal = srcParent === tgtParent ? shortStateName(inlineTarget) : inlineTarget;
+
+    const branch: TransitionTarget = { target: targetVal };
     if (inlineGuard.trim()) branch.guard = inlineGuard.trim();
 
     if (!st.on[evKey]) {
@@ -670,36 +989,56 @@ function CanvasInner({
     setInlineGuard('');
   };
 
-  // Visual edit of any transition branch inside Edge Inspector (no JSON needed!)
+  // Visual edit of any transition branch inside Edge Inspector (supports `on`, `after`, `onDone`!)
   const updateTransitionItem = (
     sourceState: string,
     item: BundledTransitionItem,
     patch: { target?: string; guard?: string; actionsText?: string },
   ) => {
     const next = structuredClone(machine);
-    const src = next.states[sourceState];
+    const src = getStateByPath(next, sourceState);
     if (!src) return;
+
+    const applyPatchToBranch = (targetBranch: TransitionTarget) => {
+      if (patch.target !== undefined) {
+        const srcParent = stateIndex.nodes.get(sourceState)?.parent ?? null;
+        const tgtParent = stateIndex.nodes.get(patch.target)?.parent ?? null;
+        targetBranch.target =
+          srcParent === tgtParent ? shortStateName(patch.target) : patch.target;
+      }
+      if (patch.guard !== undefined) {
+        if (patch.guard.trim()) targetBranch.guard = patch.guard.trim();
+        else delete targetBranch.guard;
+      }
+      if (patch.actionsText !== undefined) {
+        const acts = patch.actionsText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (acts.length === 0) delete targetBranch.actions;
+        else if (acts.length === 1) targetBranch.actions = acts[0];
+        else targetBranch.actions = acts;
+      }
+    };
+
+    if (item.kind === 'onDone') {
+      if (!src.onDone) return;
+      const list = normalizeTransitionList(src.onDone);
+      const targetBranch = list[item.branchIndex];
+      if (!targetBranch) return;
+      applyPatchToBranch(targetBranch);
+      src.onDone = list.length === 1 ? list[0]! : list;
+      onChangeMachine(next);
+      return;
+    }
+
     const map = item.kind === 'after' ? src.after : src.on;
     if (!map || !map[item.event]) return;
 
     const list = normalizeTransitionList(map[item.event]);
     const targetBranch = list[item.branchIndex];
     if (!targetBranch) return;
-
-    if (patch.target !== undefined) targetBranch.target = patch.target;
-    if (patch.guard !== undefined) {
-      if (patch.guard.trim()) targetBranch.guard = patch.guard.trim();
-      else delete targetBranch.guard;
-    }
-    if (patch.actionsText !== undefined) {
-      const acts = patch.actionsText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      if (acts.length === 0) delete targetBranch.actions;
-      else if (acts.length === 1) targetBranch.actions = acts[0];
-      else targetBranch.actions = acts;
-    }
+    applyPatchToBranch(targetBranch);
 
     map[item.event] = list.length === 1 ? list[0]! : list;
     onChangeMachine(next);
@@ -708,25 +1047,37 @@ function CanvasInner({
   const deleteEditingState = () => {
     if (!editingNodeId) return;
     const next = structuredClone(machine);
-    delete next.states[editingNodeId];
-    for (const node of Object.values(next.states)) {
-      if (!node.on) continue;
-      for (const [ev, def] of Object.entries(node.on)) {
-        const remaining = normalizeTransitionList(def).filter(
-          (tr) => tr.target !== editingNodeId,
-        );
-        if (remaining.length === 0) {
-          delete node.on[ev];
-        } else if (remaining.length === 1) {
-          node.on[ev] = remaining[0]!;
-        } else {
-          node.on[ev] = remaining;
-        }
+    const parentEntry = getParentEntryByPath(next, editingNodeId);
+    if (!parentEntry) return;
+    delete parentEntry.parentStates[parentEntry.key];
+
+    if (parentEntry.parentNode) {
+      if (parentEntry.parentNode.initial === parentEntry.key) {
+        parentEntry.parentNode.initial = Object.keys(parentEntry.parentStates)[0] ?? '';
       }
-    }
-    if (next.initial === editingNodeId) {
+    } else if (next.initial === parentEntry.key) {
       next.initial = Object.keys(next.states)[0] ?? '';
     }
+
+    // Clean dangling transitions referencing deleted state
+    const cleanTree = (statesMap: Record<string, StateNodeConfig> | undefined) => {
+      if (!statesMap) return;
+      for (const node of Object.values(statesMap)) {
+        if (node.on) {
+          for (const [ev, def] of Object.entries(node.on)) {
+            const remaining = normalizeTransitionList(def).filter(
+              (tr) => tr.target !== editingNodeId && tr.target !== parentEntry.key,
+            );
+            if (remaining.length === 0) delete node.on[ev];
+            else if (remaining.length === 1) node.on[ev] = remaining[0]!;
+            else node.on[ev] = remaining;
+          }
+        }
+        if (node.states) cleanTree(node.states);
+      }
+    };
+    cleanTree(next.states);
+
     onChangeMachine(next);
     setEditTarget(null);
     if (selectedStateId === editingNodeId) {
@@ -736,8 +1087,22 @@ function CanvasInner({
 
   const deleteTransitionItem = (sourceState: string, item: BundledTransitionItem) => {
     const next = structuredClone(machine);
-    const src = next.states[sourceState];
+    const src = getStateByPath(next, sourceState);
     if (!src) return;
+
+    if (item.kind === 'onDone') {
+      if (!src.onDone) return;
+      const list = normalizeTransitionList(src.onDone);
+      list.splice(item.branchIndex, 1);
+      if (list.length === 0) delete src.onDone;
+      else if (list.length === 1) src.onDone = list[0]!;
+      else src.onDone = list;
+      onChangeMachine(next);
+      setSelectedEdge(null);
+      setEditTarget(null);
+      return;
+    }
+
     const map = item.kind === 'after' ? src.after : src.on;
     if (!map || !map[item.event]) return;
 
@@ -757,8 +1122,13 @@ function CanvasInner({
 
   // Select a node while ALWAYS preserving the user's current Bottom Dock tab (only opens to `inspect` if dock was closed)
   const selectNodePreservingTab = useCallback(
-    (stateId: string) => {
-      if (!machine.states[stateId]) return;
+    (stateId: string, recordNavHistory = true) => {
+      if (!getStateByPath(machine, stateId)) return;
+      const prevId = selectedStateIdRef.current;
+      if (recordNavHistory && prevId && prevId !== stateId) {
+        setNavHistoryBack((b) => [...b.slice(-39), prevId]);
+        setNavHistoryForward([]);
+      }
       setSelectedStateId(stateId);
       setSelectedEdge(null);
       setEditTarget(null);
@@ -770,26 +1140,61 @@ function CanvasInner({
         setDockCollapsed(false);
       }
     },
-    [machine.states, isSimulateMode, dockOpen],
+    [machine, isSimulateMode, dockOpen],
   );
 
   const focusNode = useCallback(
-    (stateId: string) => {
-      if (!machine.states[stateId]) return;
-      selectNodePreservingTab(stateId);
+    (stateId: string, recordNavHistory = true) => {
+      if (!getStateByPath(machine, stateId)) return;
+      selectNodePreservingTab(stateId, recordNavHistory);
       focusNodeUpperThird(stateId, nodesRef.current, 340);
     },
-    [machine.states, selectNodePreservingTab, focusNodeUpperThird],
+    [machine, selectNodePreservingTab, focusNodeUpperThird],
   );
 
-  // Built-in HD SVG vector export preserving ELK orthogonal edge routes
+  // Register intra-canvas Back/Forward callbacks with parent top-bar ←/→ and global keyboard/mouse shortcuts
+  useEffect(() => {
+    if (!onRegisterCanvasNav) return;
+    onRegisterCanvasNav({
+      canBack: () => navBackRef.current.length > 0,
+      canForward: () => navForwardRef.current.length > 0,
+      back: () => {
+        const stack = navBackRef.current;
+        if (stack.length === 0) return false;
+        const target = stack[stack.length - 1]!;
+        const curr = selectedStateIdRef.current;
+        setNavHistoryBack((b) => b.slice(0, -1));
+        if (curr) {
+          setNavHistoryForward((f) => [curr, ...f.slice(0, 39)]);
+        }
+        focusNode(target, false);
+        return true;
+      },
+      forward: () => {
+        const stack = navForwardRef.current;
+        if (stack.length === 0) return false;
+        const target = stack[0]!;
+        const curr = selectedStateIdRef.current;
+        setNavHistoryForward((f) => f.slice(1));
+        if (curr) {
+          setNavHistoryBack((b) => [...b.slice(-39), curr]);
+        }
+        focusNode(target, false);
+        return true;
+      },
+      hasBack: navHistoryBack.length > 0,
+      hasForward: navHistoryForward.length > 0,
+    });
+  }, [onRegisterCanvasNav, navHistoryBack.length, navHistoryForward.length, focusNode]);
+
+  // Built-in HD SVG vector export preserving hierarchical containers & ELK orthogonal edge routes
   const handleExportSvg = () => {
     if (nodes.length === 0) return;
     const pad = 90;
-    const minX = Math.min(...nodes.map((n) => n.position.x)) - pad;
-    const minY = Math.min(...nodes.map((n) => n.position.y)) - pad;
-    const maxX = Math.max(...nodes.map((n) => n.position.x + NODE_WIDTH)) + pad + 140;
-    const maxY = Math.max(...nodes.map((n) => n.position.y + NODE_HEIGHT)) + pad;
+    const minX = Math.min(...nodes.map((n) => getNodeAbsPos(n).x)) - pad;
+    const minY = Math.min(...nodes.map((n) => getNodeAbsPos(n).y)) - pad;
+    const maxX = Math.max(...nodes.map((n) => getNodeAbsPos(n).x + getNodeDims(n).width)) + pad + 140;
+    const maxY = Math.max(...nodes.map((n) => getNodeAbsPos(n).y + getNodeDims(n).height)) + pad;
     const width = Math.max(700, maxX - minX);
     const height = Math.max(500, maxY - minY);
 
@@ -800,12 +1205,34 @@ function CanvasInner({
     const textPrimary = theme === 'dark' ? '#f8fafc' : '#0f172a';
     const textMuted = theme === 'dark' ? '#94a3b8' : '#475569';
 
+    const containerSvg = nodes
+      .filter((n) => n.type === 'containerNode')
+      .map((n) => {
+        const abs = getNodeAbsPos(n);
+        const dims = getNodeDims(n);
+        const dash = n.data.containerKind === 'region' ? 'stroke-dasharray="6 4"' : '';
+        const fill =
+          n.data.containerKind === 'parallel'
+            ? theme === 'dark'
+              ? 'rgba(79,70,229,0.12)'
+              : 'rgba(224,231,255,0.45)'
+            : theme === 'dark'
+              ? 'rgba(15,23,42,0.55)'
+              : 'rgba(241,245,249,0.7)';
+        return `<g transform="translate(${abs.x}, ${abs.y})">
+          <rect width="${dims.width}" height="${dims.height}" rx="16" fill="${fill}" stroke="${cardStroke}" stroke-width="1.5" ${dash} />
+          <text x="14" y="24" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="12.5" font-weight="700">${n.data.label}</text>
+        </g>`;
+      })
+      .join('\n');
+
     const edgeSvg = edges
       .map((e) => {
         const s = nodeMap.get(e.source);
-        const t = nodeMap.get(e.target);
-        if (!s || !t) return '';
+        const tgt = nodeMap.get(e.target);
+        if (!s || !tgt) return '';
         const stroke = e.data?.stroke ?? '#38bdf8';
+        const dash = e.data?.isOnDone ? 'stroke-dasharray="6 4"' : '';
         const labelText = (e.data?.items ?? [])
           .map((i) => i.label)
           .join(' · ')
@@ -815,26 +1242,32 @@ function CanvasInner({
         if (e.data?.elkPoints && e.data.elkPoints.length >= 2) {
           const d = buildRoundedOrthogonalPath(e.data.elkPoints, 12);
           const lp = e.data.elkLabelPos ?? e.data.elkPoints[Math.floor(e.data.elkPoints.length / 2)]!;
-          return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.8" marker-end="url(#arrow)" />
+          return `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="1.8" ${dash} marker-end="url(#arrow)" />
           <text x="${lp.x}" y="${lp.y}" text-anchor="middle" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="10.5">${labelText}</text>`;
         }
 
-        const x1 = s.position.x + NODE_WIDTH / 2;
-        const y1 = s.position.y + NODE_HEIGHT;
-        const x2 = t.position.x + NODE_WIDTH / 2;
-        const y2 = t.position.y;
-        return `<path d="M ${x1} ${y1} L ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="1.8" marker-end="url(#arrow)" />
+        const sAbs = getNodeAbsPos(s);
+        const sDims = getNodeDims(s);
+        const tAbs = getNodeAbsPos(tgt);
+        const tDims = getNodeDims(tgt);
+        const x1 = sAbs.x + sDims.width / 2;
+        const y1 = sAbs.y + sDims.height;
+        const x2 = tAbs.x + tDims.width / 2;
+        const y2 = tAbs.y;
+        return `<path d="M ${x1} ${y1} L ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="1.8" ${dash} marker-end="url(#arrow)" />
         <text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2}" text-anchor="middle" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="10.5">${labelText}</text>`;
       })
       .join('\n');
 
     const nodeSvg = nodes
+      .filter((n) => n.type === 'stateNode')
       .map((n) => {
+        const abs = getNodeAbsPos(n);
         const desc = (n.data.config.description ?? '').slice(0, 28).replace(/&/g, '&amp;').replace(/</g, '&lt;');
         const badge = n.data.config.type === 'final' ? 'FINAL' : n.data.config.meta?.isAsync ? 'ASYNC' : '';
-        return `<g transform="translate(${n.position.x}, ${n.position.y})">
+        return `<g transform="translate(${abs.x}, ${abs.y})">
           <rect width="${NODE_WIDTH}" height="${NODE_HEIGHT}" rx="12" fill="${cardBg}" stroke="${cardStroke}" stroke-width="1.5" />
-          <text x="14" y="28" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="13" font-weight="600">${n.id}</text>
+          <text x="14" y="28" fill="${textPrimary}" font-family="ui-monospace,monospace" font-size="13" font-weight="600">${n.data.label ?? n.id}</text>
           ${badge ? `<text x="${NODE_WIDTH - 14}" y="27" text-anchor="end" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="10" font-weight="600">${badge}</text>` : ''}
           <text x="14" y="54" fill="${textMuted}" font-family="system-ui,sans-serif" font-size="11">${desc}</text>
         </g>`;
@@ -849,6 +1282,7 @@ function CanvasInner({
     </marker>
   </defs>
   <rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${bg}" />
+  ${containerSvg}
   ${edgeSvg}
   ${nodeSvg}
 </svg>`;
@@ -862,9 +1296,8 @@ function CanvasInner({
     URL.revokeObjectURL(url);
   };
 
-  const selectedNodeConfig = selectedStateId ? machine.states[selectedStateId] : null;
-  const editingNodeConfig = editingNodeId ? machine.states[editingNodeId] : null;
-  const allStateIds = useMemo(() => Object.keys(machine.states), [machine.states]);
+  const selectedNodeConfig = selectedStateId ? getStateByPath(machine, selectedStateId) : null;
+  const editingNodeConfig = editingNodeId ? getStateByPath(machine, editingNodeId) : null;
 
   // Keep selectedEdge & editingEdge synced with live machine data so inline edits immediately reflect
   const liveSelectedEdge = useMemo(() => {
@@ -917,16 +1350,18 @@ function CanvasInner({
     [edges],
   );
 
-  // Set of currently selectable (guard-satisfied) outgoing targets from simActiveState
-  const selectableSimTargets = useMemo(() => {
+  // Set of currently selectable (guard-satisfied) outgoing edge keys across ALL active regions
+  const selectableSimEdgeKeys = useMemo(() => {
     const set = new Set<string>();
-    if (!isSimulateMode || !simActiveState) return set;
+    if (!isSimulateMode || simActivePaths.size === 0) return set;
     for (const ev of simEvents) {
       const branch = ev.targets.find((tr) => tr.guardSatisfied);
-      if (branch?.target) set.add(branch.target);
+      if (branch?.resolvedTargetPath) {
+        set.add(`${ev.sourcePath}->${branch.resolvedTargetPath}`);
+      }
     }
     return set;
-  }, [isSimulateMode, simActiveState, simEvents]);
+  }, [isSimulateMode, simActivePaths, simEvents]);
 
   // Instant 60fps hover / selection focus isolation + live simulation animation overlay
   // In Simulate Mode, do NOT dim the whole graph due to a stale `selectedStateId` from an earlier node!
@@ -940,21 +1375,22 @@ function CanvasInner({
     const hasFocus = !hasSimPreview && Boolean(focusStateId || focusEdgeId);
 
     return edges.map((e) => {
+      const edgeKey = `${e.source}->${e.target}`;
       const isSelectableSimEdge =
-        Boolean(isSimulateMode && simActiveState && e.source === simActiveState) &&
-        selectableSimTargets.has(e.target);
+        Boolean(isSimulateMode && simActivePaths.has(e.source)) &&
+        selectableSimEdgeKeys.has(edgeKey);
 
       const isPreviewMatch =
         hasSimPreview &&
         e.source === hoveredSimPreview!.source &&
         e.target === hoveredSimPreview!.target;
 
-      // Only OTHER outgoing branches from the active state turn gray/dimmed on option hover;
+      // Only OTHER selectable outgoing branches turn gray/dimmed on option hover;
       // upstream edges & unrelated edges stay untouched!
       const isOtherOutgoingBranch =
         hasSimPreview &&
-        e.source === hoveredSimPreview!.source &&
-        e.target !== hoveredSimPreview!.target;
+        !isPreviewMatch &&
+        (e.source === hoveredSimPreview!.source || isSelectableSimEdge);
 
       const isConnected = focusEdgeId
         ? e.id === focusEdgeId
@@ -964,7 +1400,7 @@ function CanvasInner({
 
       // When hovering an option button in Simulate Mode:
       // - ONLY that single target route animates & highlights in emerald
-      // - Other outgoing branches from the active state stop animating & turn gray/dimmed
+      // - Other selectable outgoing branches stop animating & turn gray/dimmed
       // - Upstream edges & nodes remain completely unchanged!
       const animated = hasSimPreview ? isPreviewMatch : isSelectableSimEdge;
       const isHighlighted = hasSimPreview ? isPreviewMatch : hasFocus && isConnected;
@@ -1009,8 +1445,8 @@ function CanvasInner({
     focusEdgeId,
     labelDensity,
     isSimulateMode,
-    simActiveState,
-    selectableSimTargets,
+    simActivePaths,
+    selectableSimEdgeKeys,
     hoveredSimPreview,
     handleRequestEditEdge,
   ]);
@@ -1018,7 +1454,7 @@ function CanvasInner({
   const handleUpdateNodeAiPrompt = useCallback(
     (stateId: string, aiPrompt: string) => {
       const next = structuredClone(machine);
-      const st = next.states[stateId];
+      const st = getStateByPath(next, stateId);
       if (!st) return;
       const trimmed = aiPrompt.trim();
       st.meta = { ...(st.meta ?? {}) };
@@ -1037,7 +1473,7 @@ function CanvasInner({
       const qText = rawQuestion.trim();
       if (!qText) return;
       const next = structuredClone(machine);
-      const st = next.states[stateId];
+      const st = getStateByPath(next, stateId);
       if (!st) return;
       const newItem: NodeAiQuestion = {
         id: `q-${Date.now().toString(36)}`,
@@ -1058,7 +1494,7 @@ function CanvasInner({
   const handleDeleteNodeQuestion = useCallback(
     (stateId: string, questionId: string) => {
       const next = structuredClone(machine);
-      const st = next.states[stateId];
+      const st = getStateByPath(next, stateId);
       if (!st?.meta?.aiQuestions) return;
       const remaining = st.meta.aiQuestions.filter((q) => q.id !== questionId);
       if (remaining.length > 0) {
@@ -1074,7 +1510,7 @@ function CanvasInner({
   const handleApplyAnswerToDesc = useCallback(
     (stateId: string, answerText: string) => {
       const next = structuredClone(machine);
-      const st = next.states[stateId];
+      const st = getStateByPath(next, stateId);
       if (!st) return;
       const existing = st.description?.trim() ?? '';
       st.description = existing ? `${existing}\n\n${answerText.trim()}` : answerText.trim();
@@ -1224,59 +1660,190 @@ function CanvasInner({
     );
   };
 
-  const displayNodes = useMemo(() => {
+  // Compute which parallel regions have reached a `final` state + build grouped swimlane data for parallel Simulate Dock
+  const parallelSimView = useMemo(() => {
+    const doneRegionPaths = new Set<string>();
+    const lanes: Array<{
+      regionPath: string;
+      regionName: string;
+      accentIndex: number;
+      leafPath: string;
+      leafName: string;
+      leafNode: StateNodeConfig | null;
+      regionNode: StateNodeConfig | null;
+      isFinal: boolean;
+      events: AvailableEvent[];
+    }> = [];
+
+    if (!isSimulateMode || simActiveLeafPaths.length <= 1) {
+      return { doneRegionPaths, lanes, globalEvents: [] as AvailableEvent[], onDoneTarget: undefined as string | undefined };
+    }
+
+    // Build regionPath -> accentIndex map matching ContainerNode order
+    const regionAccentMap = new Map<string, number>();
+    for (const n of nodes) {
+      if (n.type === 'containerNode' && n.data.containerKind === 'region') {
+        regionAccentMap.set(n.id, n.data.regionAccentIndex ?? 0);
+      }
+    }
+
+    const eventsByRegion = new Map<string, AvailableEvent[]>();
+    const globalEvents: AvailableEvent[] = [];
+    for (const ev of simEvents) {
+      if (ev.regionPath) {
+        const arr = eventsByRegion.get(ev.regionPath) ?? [];
+        arr.push(ev);
+        eventsByRegion.set(ev.regionPath, arr);
+      } else {
+        globalEvents.push(ev);
+      }
+    }
+
+    simActiveLeafPaths.forEach((leafPath, idx) => {
+      // Find the nearest ancestor region path for this active leaf
+      let regionPath: string | null = null;
+      let curr: string | null = leafPath;
+      while (curr) {
+        const info = stateIndex.nodes.get(curr);
+        if (info?.isRegion) {
+          regionPath = info.path;
+          break;
+        }
+        curr = info?.parent ?? null;
+      }
+
+      const resolvedRegionPath =
+        regionPath ??
+        (leafPath.includes('.') ? leafPath.slice(0, leafPath.lastIndexOf('.')) : leafPath);
+      const regionName = shortStateName(resolvedRegionPath);
+      const leafName = shortStateName(leafPath);
+      const leafNode = getStateByPath(machine, leafPath);
+      const regionNode = getStateByPath(machine, resolvedRegionPath);
+      const isFinal = leafNode?.type === 'final';
+      if (isFinal) {
+        doneRegionPaths.add(resolvedRegionPath);
+      }
+
+      lanes.push({
+        regionPath: resolvedRegionPath,
+        regionName,
+        accentIndex: regionAccentMap.get(resolvedRegionPath) ?? idx,
+        leafPath,
+        leafName,
+        leafNode,
+        regionNode,
+        isFinal,
+        events: eventsByRegion.get(resolvedRegionPath) ?? [],
+      });
+    });
+
+    let onDoneTarget: string | undefined;
+    if (primarySimFocusPath) {
+      const containerCfg = getStateByPath(machine, primarySimFocusPath);
+      const firstOnDone = normalizeTransitionList(containerCfg?.onDone)[0];
+      if (firstOnDone?.target) {
+        onDoneTarget = shortStateName(firstOnDone.target);
+      }
+    }
+
+    return { doneRegionPaths, lanes, globalEvents, onDoneTarget };
+  }, [isSimulateMode, simActiveLeafPaths, simEvents, nodes, stateIndex, machine, primarySimFocusPath]);
+
+  const displayNodes = useMemo((): StudioNode[] => {
     // Do NOT dim upstream/other nodes when hovering a simulation option button (only non-hovered outgoing edges dim)
     const hasFocus = !(isSimulateMode && hoveredSimPreview) && Boolean(focusStateId || focusEdgeId);
     const activeSet = new Set<string>();
+    const addWithAncestors = (id: string) => {
+      activeSet.add(id);
+      const parts = id.split('.');
+      for (let i = 1; i < parts.length; i++) {
+        activeSet.add(parts.slice(0, i).join('.'));
+      }
+    };
     if (hasFocus) {
       if (focusStateId) {
-        activeSet.add(focusStateId);
+        addWithAncestors(focusStateId);
+        // If focusing a container, keep its descendants un-dimmed too
+        for (const n of nodes) {
+          if (n.id.startsWith(`${focusStateId}.`)) activeSet.add(n.id);
+        }
         for (const e of edges) {
-          if (e.source === focusStateId) activeSet.add(e.target);
-          if (e.target === focusStateId) activeSet.add(e.source);
+          if (e.source === focusStateId) addWithAncestors(e.target);
+          if (e.target === focusStateId) addWithAncestors(e.source);
         }
       }
       if (focusEdgeId) {
         const edge = edges.find((e) => e.id === focusEdgeId);
         if (edge) {
-          activeSet.add(edge.source);
-          activeSet.add(edge.target);
+          addWithAncestors(edge.source);
+          addWithAncestors(edge.target);
         }
       }
     }
-    return nodes.map((n) => ({
-      ...n,
-      data: {
-        ...n.data,
-        isSimActive: isSimulateMode && simActiveState === n.id,
-        isSimVisited: isSimulateMode && simVisitedStates.has(n.id),
-        issues: health?.nodeIssues[n.id] ?? [],
-        isDimmed: hasFocus ? !activeSet.has(n.id) : false,
-        isSimulateMode,
-        onUpdateAiPrompt: handleUpdateNodeAiPrompt,
-        onRequestEdit: handleRequestEditNode,
-        onSelectNode: selectNodePreservingTab,
-      },
-    }));
+    return nodes.map((n) => {
+      const isSimActive = isSimulateMode && simActivePaths.has(n.id);
+      const isSimVisited = isSimulateMode && simVisitedStates.has(n.id);
+      const issues = health?.nodeIssues[n.id] ?? [];
+      const isDimmed = hasFocus ? !activeSet.has(n.id) : false;
+
+      if (n.type === 'containerNode') {
+        return {
+          ...n,
+          selected: selectedStateId === n.id,
+          draggable: false,
+          data: {
+            ...n.data,
+            isSimActive,
+            isSimVisited,
+            isRegionDone: isSimulateMode && parallelSimView.doneRegionPaths.has(n.id),
+            issues,
+            isDimmed,
+            isSimulateMode,
+            onToggleCollapse: handleToggleContainerCollapse,
+            onRequestEdit: handleRequestEditNode,
+          },
+        };
+      }
+      return {
+        ...n,
+        selected: selectedStateId === n.id,
+        draggable: !isSimulateMode && !isHierarchicalMachine,
+        data: {
+          ...n.data,
+          isSimActive,
+          isSimVisited,
+          issues,
+          isDimmed,
+          isSimulateMode,
+          onUpdateAiPrompt: handleUpdateNodeAiPrompt,
+          onRequestEdit: handleRequestEditNode,
+          onSelectNode: selectNodePreservingTab,
+        },
+      };
+    });
   }, [
     nodes,
     edges,
+    selectedStateId,
     focusStateId,
     focusEdgeId,
     isSimulateMode,
-    simActiveState,
+    isHierarchicalMachine,
+    simActivePaths,
     simVisitedStates,
+    parallelSimView.doneRegionPaths,
     health,
     hoveredSimPreview,
+    handleToggleContainerCollapse,
     handleUpdateNodeAiPrompt,
     handleRequestEditNode,
     selectNodePreservingTab,
   ]);
 
   const handleEdgeClick: EdgeMouseHandler<StudioEdge> = (_e, edge) => {
-    // In Simulation Mode, clicking an outgoing edge from the active state directly fires that transition!
-    if (isSimulateMode && simActiveState && edge.source === simActiveState && edge.data) {
-      const firstItem = edge.data.items[0];
+    // In Simulation Mode, clicking an outgoing edge from ANY active state/region directly fires that transition!
+    if (isSimulateMode && simActivePaths.has(edge.source) && edge.data) {
+      const firstItem = edge.data.items.find((i) => i.kind !== 'onDone');
       if (firstItem) {
         const rawTrigger =
           firstItem.kind === 'after' ? `__AFTER_${firstItem.event}` : firstItem.event;
@@ -1312,10 +1879,10 @@ function CanvasInner({
     return trail.slice(-8);
   }, [simLogs, simActiveState, machine.initial]);
 
-  const activeSimNode = simActiveState ? machine.states[simActiveState] : null;
+  const activeSimNode = primarySimFocusPath ? getStateByPath(machine, primarySimFocusPath) : null;
   const activeSimNodeDesc = activeSimNode?.description;
 
-  // Unique guards referenced by outgoing transitions of the active simulation state
+  // Unique guards referenced by outgoing transitions of the active simulation states
   const activeSimGuardNames = useMemo(() => {
     const set = new Set<string>();
     for (const ev of simEvents) {
@@ -1326,38 +1893,62 @@ function CanvasInner({
     return Array.from(set);
   }, [simEvents]);
 
-  // Incoming & outgoing summary for selected node read-only analysis in Bottom Dock
+  // Incoming & outgoing summary for selected node read-only analysis in Bottom Dock (recursive across nested states & onDone)
   const selectedNodeTopology = useMemo(() => {
     if (!selectedStateId) return { incoming: [], outgoing: [] };
-    const incoming: Array<{ from: string; event: string; kind: 'event' | 'after'; guard?: string }> = [];
-    const outgoing: Array<{ to: string; event: string; kind: 'event' | 'after'; guard?: string }> = [];
+    const incoming: Array<{
+      from: string;
+      event: string;
+      kind: 'event' | 'after' | 'onDone';
+      guard?: string;
+    }> = [];
+    const outgoing: Array<{
+      to: string;
+      event: string;
+      kind: 'event' | 'after' | 'onDone';
+      guard?: string;
+    }> = [];
 
-    for (const [srcId, st] of Object.entries(machine.states)) {
-      for (const [ev, def] of Object.entries(st.on ?? {})) {
+    for (const srcPath of stateIndex.paths) {
+      const info = stateIndex.nodes.get(srcPath)!;
+      const st = info.node;
+
+      const record = (
+        ev: string,
+        kind: 'event' | 'after' | 'onDone',
+        def: StateNodeConfig['onDone'],
+      ) => {
         for (const tr of normalizeTransitionList(def)) {
-          const target = tr.target ?? srcId;
+          const target =
+            resolveTargetPath(
+              machine.id,
+              srcPath,
+              info.parent,
+              tr.target,
+              stateIndex.pathSet,
+              stateIndex.idMap,
+            ) ?? srcPath;
           if (target === selectedStateId) {
-            incoming.push({ from: srcId, event: ev, kind: 'event', guard: tr.guard });
+            incoming.push({ from: srcPath, event: ev, kind, guard: tr.guard });
           }
-          if (srcId === selectedStateId) {
-            outgoing.push({ to: target, event: ev, kind: 'event', guard: tr.guard });
+          if (srcPath === selectedStateId) {
+            outgoing.push({ to: target, event: ev, kind, guard: tr.guard });
           }
         }
+      };
+
+      for (const [ev, def] of Object.entries(st.on ?? {})) {
+        record(ev, 'event', def);
       }
       for (const [delay, def] of Object.entries(st.after ?? {})) {
-        for (const tr of normalizeTransitionList(def)) {
-          const target = tr.target ?? srcId;
-          if (target === selectedStateId) {
-            incoming.push({ from: srcId, event: delay, kind: 'after', guard: tr.guard });
-          }
-          if (srcId === selectedStateId) {
-            outgoing.push({ to: target, event: delay, kind: 'after', guard: tr.guard });
-          }
-        }
+        record(delay, 'after', def);
+      }
+      if (st.onDone) {
+        record('onDone', 'onDone', st.onDone);
       }
     }
     return { incoming, outgoing };
-  }, [selectedStateId, machine.states]);
+  }, [selectedStateId, stateIndex, machine.id]);
 
   const selectedNodeIssues = useMemo(() => {
     if (!selectedStateId || !health) return [];
@@ -1368,9 +1959,11 @@ function CanvasInner({
   const hasInspectSelection = Boolean((selectedStateId && selectedNodeConfig) || liveSelectedEdge?.data);
   const showBottomDock = isSimulateMode || dockOpen;
   const aiTargetStateId =
-    (selectedStateId && machine.states[selectedStateId] ? selectedStateId : null) ??
-    (isSimulateMode && simActiveState && machine.states[simActiveState] ? simActiveState : null);
-  const aiTargetNode = aiTargetStateId ? machine.states[aiTargetStateId] : null;
+    (selectedStateId && getStateByPath(machine, selectedStateId) ? selectedStateId : null) ??
+    (isSimulateMode && primarySimFocusPath && getStateByPath(machine, primarySimFocusPath)
+      ? primarySimFocusPath
+      : null);
+  const aiTargetNode = aiTargetStateId ? getStateByPath(machine, aiTargetStateId) : null;
   const effectiveDockTab: DockTab =
     dockTab === 'simulate' && !isSimulateMode
       ? hasInspectSelection
@@ -1620,6 +2213,7 @@ function CanvasInner({
           edges={displayEdges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
+          nodesDraggable={!isSimulateMode && !isHierarchicalMachine}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onNodeDragStop={handleNodeDragStop}
@@ -1642,7 +2236,7 @@ function CanvasInner({
               setDockOpen(false);
             }
           }}
-          minZoom={0.28}
+          minZoom={0.16}
           maxZoom={1.75}
           proOptions={{ hideAttribution: true }}
         >
@@ -1706,7 +2300,7 @@ function CanvasInner({
               />
               <button
                 type="submit"
-                disabled={!renameDraft.trim() || renameDraft.trim().toUpperCase() === editingNodeId}
+                disabled={!renameDraft.trim() || renameDraft.trim() === shortStateName(editingNodeId)}
                 className="rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-35 dark:bg-cyan-500 dark:text-slate-950"
               >
                 {t.nodeRenameBtn}
@@ -1749,15 +2343,57 @@ function CanvasInner({
                 <span className="text-slate-500 dark:text-slate-400">{t.nodeInitialLabel}</span>
                 <input
                   type="checkbox"
-                  checked={machine.initial === editingNodeId}
+                  checked={(() => {
+                    const entry = getParentEntryByPath(machine, editingNodeId);
+                    if (!entry) return false;
+                    return entry.parentNode
+                      ? entry.parentNode.initial === entry.key
+                      : machine.initial === entry.key;
+                  })()}
                   onChange={(e) => {
                     if (!e.target.checked) return;
                     const next = structuredClone(machine);
-                    next.initial = editingNodeId;
+                    const entry = getParentEntryByPath(next, editingNodeId);
+                    if (!entry) return;
+                    if (entry.parentNode) {
+                      entry.parentNode.initial = entry.key;
+                    } else {
+                      next.initial = entry.key;
+                    }
                     onChangeMachine(next);
                   }}
                 />
               </label>
+
+              <div>
+                <span className="mb-1 flex items-center gap-1 text-slate-500 dark:text-slate-400">
+                  <Gauge className="h-3 w-3 text-amber-500" />
+                  {t.nodeCapacityLabel}
+                </span>
+                <input
+                  type="text"
+                  value={
+                    editingNodeConfig.meta?.capacity !== undefined
+                      ? String(editingNodeConfig.meta.capacity)
+                      : ''
+                  }
+                  onChange={(e) =>
+                    updateEditingNode((n) => {
+                      const raw = e.target.value.trim();
+                      n.meta = { ...(n.meta ?? {}) };
+                      if (!raw) {
+                        delete n.meta.capacity;
+                      } else if (/^\d+$/.test(raw)) {
+                        n.meta.capacity = Number(raw);
+                      } else {
+                        n.meta.capacity = raw;
+                      }
+                    })
+                  }
+                  placeholder={t.nodeCapacityPlaceholder}
+                  className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-xs outline-none focus:border-cyan-500 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
 
               <div>
                 <span className="mb-1 block text-slate-500 dark:text-slate-400">{t.nodeDescLabel}</span>
@@ -1873,7 +2509,11 @@ function CanvasInner({
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
-                      {item.kind === 'after' ? `⏱ after ${item.event}ms` : item.event}
+                      {item.kind === 'onDone'
+                        ? '⚡ onDone'
+                        : item.kind === 'after'
+                          ? `⏱ after ${item.event}ms`
+                          : item.event}
                     </span>
                     <button
                       type="button"
@@ -1962,15 +2602,25 @@ function CanvasInner({
                     setDockTab('simulate');
                     setDockCollapsed(false);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  className={`inline-flex max-w-[440px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                     effectiveDockTab === 'simulate' && !dockCollapsed
                       ? 'bg-emerald-500/15 text-emerald-700 ring-1 ring-emerald-500/35 dark:bg-emerald-500/20 dark:text-emerald-300'
                       : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
                   }`}
                 >
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                  <span>{t.dockTabSimulate}</span>
-                  <span className="font-mono text-[11px] opacity-85">· {simActiveState}</span>
+                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+                  <span className="shrink-0">{t.dockTabSimulate}</span>
+                  {simActiveLeafPaths.length > 1 && (
+                    <span className="shrink-0 rounded-full bg-indigo-500/20 px-1.5 py-0.2 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                      {t.simRegionsActiveBadge(simActiveLeafPaths.length)}
+                    </span>
+                  )}
+                  <span className="truncate font-mono text-[11px] opacity-85">
+                    ·{' '}
+                    {simActiveLeafPaths.length > 1 && primarySimFocusPath
+                      ? shortStateName(primarySimFocusPath)
+                      : simActiveState}
+                  </span>
                 </button>
               )}
 
@@ -2040,17 +2690,19 @@ function CanvasInner({
             </div>
 
             {/* Right: Context Action Buttons + Collapse/Close */}
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
                 <>
                   <button
                     type="button"
-                    onClick={() => focusNodeUpperThird(simActiveState, nodes, 340)}
-                    title={t.dockFocusNodeBtn}
+                    onClick={() => focusActiveSimulationView(nodes, 340)}
+                    title={isMultiRegionActive ? t.dockFocusAllRegionsBtn : t.dockFocusNodeBtn}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                   >
                     <LocateFixed className="h-3 w-3" />
-                    <span className="hidden sm:inline">{t.dockFocusNodeBtn}</span>
+                    <span className="hidden sm:inline">
+                      {isMultiRegionActive ? t.dockFocusAllRegionsBtn : t.dockFocusNodeBtn}
+                    </span>
                   </button>
 
                   <button
@@ -2060,16 +2712,16 @@ function CanvasInner({
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-white"
                   >
                     <Maximize2 className="h-3 w-3" />
-                    <span className="hidden sm:inline">{t.dockFitAllBtn}</span>
+                    <span className="hidden xl:inline">{t.dockFitAllBtn}</span>
                   </button>
 
-                  <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-800" />
+                  <div className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-800" />
 
                   {!simDone && (
                     <button
                       type="button"
                       onClick={() => setAutoPlaying((v) => !v)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
                         autoPlaying
                           ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                           : 'bg-emerald-600 text-white hover:bg-emerald-500'
@@ -2077,12 +2729,12 @@ function CanvasInner({
                     >
                       {autoPlaying ? (
                         <>
-                          <Pause className="h-3.5 w-3.5" />
+                          <Pause className="h-3 w-3" />
                           {t.simPausePlay}
                         </>
                       ) : (
                         <>
-                          <Sparkles className="h-3.5 w-3.5" />
+                          <Sparkles className="h-3 w-3" />
                           {t.simAutoPlay}
                         </>
                       )}
@@ -2100,10 +2752,27 @@ function CanvasInner({
                       onSimStepBack();
                     }}
                     title={t.simStepBackTooltip}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
                   >
-                    <Undo2 className="h-3.5 w-3.5" />
+                    <Undo2 className="h-3 w-3" />
                     {t.simStepBack}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!simCanStepForward}
+                    onClick={() => {
+                      setAutoPlaying(false);
+                      setSelectedStateId(null);
+                      setHoveredStateId(null);
+                      setHoveredEdgeId(null);
+                      onSimStepForward();
+                    }}
+                    title={t.simStepForwardTooltip}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
+                  >
+                    <Redo2 className="h-3 w-3" />
+                    {t.simStepForward}
                   </button>
 
                   <button
@@ -2117,9 +2786,9 @@ function CanvasInner({
                       lastFollowedSimStateRef.current = null;
                       onSimReset();
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 transition hover:bg-slate-100 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 dark:hover:text-white"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-3 w-3" />
                     {t.simReset}
                   </button>
                 </>
@@ -2198,25 +2867,289 @@ function CanvasInner({
           {!dockCollapsed && (
             <div className="max-h-[340px] overflow-y-auto px-4 py-3">
               {/* TAB 1: SIMULATION CONTROL & FULL STATE DESCRIPTION */}
-              {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && activeSimNode && (
+              {effectiveDockTab === 'simulate' && isSimulateMode && simActiveState && (
+                isMultiRegionActive && !simDone ? (
+                  /* PARALLEL MULTI-REGION SWIMLANE CONSOLE (Grouped per-region cards + onDone Join Progress) */
+                  <div className="space-y-2.5">
+                    {/* Parallel Status & Join Progress Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-500/25 bg-indigo-500/[0.05] px-3 py-1.5 dark:border-indigo-500/30 dark:bg-indigo-950/30">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                          {primarySimFocusPath ? shortStateName(primarySimFocusPath) : machine.id}
+                        </span>
+                        <span className="inline-flex items-center rounded-md bg-indigo-500/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-indigo-700 dark:bg-indigo-500/25 dark:text-indigo-200">
+                          {t.simRegionsActiveBadge(parallelSimView.lanes.length)}
+                        </span>
+                        <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                          {t.simJoinProgress(
+                            parallelSimView.doneRegionPaths.size,
+                            parallelSimView.lanes.length,
+                            parallelSimView.onDoneTarget,
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {/* Mini visual progress bar */}
+                        <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800 sm:block">
+                          <div
+                            className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                            style={{
+                              width: `${Math.round(
+                                (parallelSimView.doneRegionPaths.size /
+                                  Math.max(1, parallelSimView.lanes.length)) *
+                                  100,
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                          {t.dockStepCount(simLogs.length)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Per-Region Swimlane Cards Grid */}
+                    <div
+                      className={`grid grid-cols-1 gap-2 ${
+                        parallelSimView.lanes.length === 2
+                          ? 'md:grid-cols-2'
+                          : 'md:grid-cols-2 xl:grid-cols-3'
+                      }`}
+                    >
+                      {parallelSimView.lanes.map((lane) => {
+                        const dotCls =
+                          REGION_DOT_COLORS[lane.accentIndex % REGION_DOT_COLORS.length]!;
+                        const cardBorder = lane.isFinal
+                          ? 'border-emerald-500/40 bg-emerald-500/[0.05] dark:bg-emerald-950/25'
+                          : `${REGION_CARD_BORDERS[lane.accentIndex % REGION_CARD_BORDERS.length]!} bg-slate-50/90 dark:bg-slate-900/80`;
+                        const cap = formatCapacity(lane.regionNode?.meta?.capacity);
+
+                        return (
+                          <div
+                            key={lane.regionPath}
+                            className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition ${cardBorder}`}
+                          >
+                            <div>
+                              {/* Lane Header: Color dot + Region Name + Current State + Zoom icon */}
+                              <div className="flex items-center justify-between gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => selectNodePreservingTab(lane.leafPath)}
+                                  className="flex min-w-0 items-center gap-1.5 text-left"
+                                >
+                                  <span className={`h-2 w-2 shrink-0 rounded-full ${dotCls}`} />
+                                  <span className="truncate font-mono text-xs font-bold text-slate-800 dark:text-slate-100">
+                                    {lane.regionName}
+                                  </span>
+                                  <span className="text-slate-400">·</span>
+                                  <span
+                                    className={`inline-flex items-center gap-0.5 truncate rounded px-1.5 py-0.2 font-mono text-[11px] font-semibold ${
+                                      lane.isFinal
+                                        ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
+                                    }`}
+                                  >
+                                    {lane.isFinal && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                                    {lane.leafName}
+                                  </span>
+                                </button>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {cap && (
+                                    <span className="rounded bg-amber-500/15 px-1 py-0.2 font-mono text-[9.5px] font-semibold text-amber-700 dark:text-amber-300">
+                                      {cap}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => focusNode(lane.leafPath)}
+                                    title={t.dockFocusThisRegionTooltip}
+                                    className="rounded p-1 text-slate-400 transition hover:bg-slate-200/80 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-white"
+                                  >
+                                    <LocateFixed className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Concise active leaf description */}
+                              {lane.leafNode?.description && (
+                                <p
+                                  title={lane.leafNode.description}
+                                  className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-500 dark:text-slate-400"
+                                >
+                                  {lane.leafNode.description}
+                                </p>
+                              )}
+                            </div>
+
+                            {/* Scoped Next-Step Actions for THIS region */}
+                            {lane.isFinal ? (
+                              <div className="flex items-center gap-1.5 rounded-lg bg-emerald-500/12 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                <span>{t.simRegionDoneWaiting}</span>
+                              </div>
+                            ) : lane.events.length === 0 ? (
+                              <div className="text-[11px] text-slate-400">{t.simNoEventsIdle}</div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {lane.events.map((ev) => {
+                                  const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
+                                  const firstBranch = ev.targets[0];
+                                  const blocked = !activeBranch;
+                                  const tone = classifyEventTone(ev.event, ev.kind);
+                                  const rawTrigger =
+                                    ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
+                                  const display =
+                                    ev.kind === 'after' ? `⏱ ${ev.event}ms` : ev.event;
+
+                                  const btnTone = blocked
+                                    ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                                    : tone === 'error'
+                                      ? 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:bg-rose-500/15 dark:text-rose-300 dark:hover:bg-rose-500/28'
+                                      : tone === 'timeout'
+                                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-amber-500/22 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/28'
+                                        : 'border-emerald-500/60 bg-emerald-600 text-white shadow-xs hover:bg-emerald-500';
+
+                                  return (
+                                    <button
+                                      key={`${ev.sourcePath}-${ev.kind}-${ev.event}`}
+                                      type="button"
+                                      disabled={blocked}
+                                      onMouseEnter={() => {
+                                        if (!blocked && activeBranch?.resolvedTargetPath) {
+                                          setHoveredSimPreview({
+                                            source: ev.sourcePath,
+                                            target: activeBranch.resolvedTargetPath,
+                                          });
+                                        }
+                                      }}
+                                      onMouseLeave={() => setHoveredSimPreview(null)}
+                                      onClick={() => {
+                                        setAutoPlaying(false);
+                                        setHoveredSimPreview(null);
+                                        setSelectedStateId(null);
+                                        setHoveredStateId(null);
+                                        setHoveredEdgeId(null);
+                                        onSimSendEvent(rawTrigger, `[${lane.regionName}] ${display}`);
+                                      }}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-mono text-[11.5px] font-semibold transition ${btnTone}`}
+                                    >
+                                      <Play className="h-2.5 w-2.5 fill-current opacity-85" />
+                                      <span>{display}</span>
+                                      <span className="text-[10.5px] font-normal opacity-90">
+                                        {activeBranch
+                                          ? `→ ${activeBranch.target}`
+                                          : `${firstBranch?.guard ? `[${firstBranch.guard}] ` : ''}${t.simGuardBlocked}`}
+                                      </span>
+                                      {blocked && <Shield className="h-3 w-3" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Container-Level Global Events (if declared directly on the parallel container) */}
+                    {parallelSimView.globalEvents.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+                        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          {t.simContainerGlobalEvents}
+                        </span>
+                        {parallelSimView.globalEvents.map((ev) => {
+                          const activeBranch = ev.targets.find((tr) => tr.guardSatisfied);
+                          const blocked = !activeBranch;
+                          const rawTrigger =
+                            ev.kind === 'after' ? `__AFTER_${ev.event}` : ev.event;
+                          const display =
+                            ev.kind === 'after' ? `⏱ after ${ev.event}ms` : ev.event;
+                          return (
+                            <button
+                              key={`global-${ev.sourcePath}-${ev.event}`}
+                              type="button"
+                              disabled={blocked}
+                              onMouseEnter={() => {
+                                if (!blocked && activeBranch?.resolvedTargetPath) {
+                                  setHoveredSimPreview({
+                                    source: ev.sourcePath,
+                                    target: activeBranch.resolvedTargetPath,
+                                  });
+                                }
+                              }}
+                              onMouseLeave={() => setHoveredSimPreview(null)}
+                              onClick={() => {
+                                setAutoPlaying(false);
+                                setHoveredSimPreview(null);
+                                onSimSendEvent(rawTrigger, display);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-violet-500/40 bg-violet-500/12 px-2.5 py-1 font-mono text-[11.5px] font-semibold text-violet-700 transition hover:bg-violet-500/20 disabled:opacity-40 dark:text-violet-300"
+                            >
+                              <Play className="h-2.5 w-2.5 fill-current" />
+                              <span>{display}</span>
+                              {activeBranch && (
+                                <span className="text-[10.5px] font-normal opacity-85">
+                                  → {activeBranch.target}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Inline Guard Switches for Parallel Active Transitions */}
+                    {activeSimGuardNames.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/70 pt-2 dark:border-slate-800/80">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                          <Shield className="h-3 w-3 text-amber-500" />
+                          {t.dockSimGuardsInline}
+                        </span>
+                        {activeSimGuardNames.map((g) => {
+                          const enabled = simGuardValues[g] ?? true;
+                          return (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => onSimToggleGuard(g, !enabled)}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition ${
+                                enabled
+                                  ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/22 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
+                                  : 'border-rose-500/40 bg-rose-500/12 text-rose-700 hover:bg-rose-500/22 dark:text-rose-300 dark:hover:bg-rose-500/25'
+                              }`}
+                            >
+                              <span>{g}</span>
+                              <span className="font-bold">{enabled ? 'true' : 'false'}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <div>
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                    {/* Left: Current State Identity + Full Untruncated Description + Clickable Trail */}
+                    {/* Left: Current State Identity + onDone Banner + Full Description + Trail */}
                     <div className="flex flex-col gap-2 lg:col-span-5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                          {t.simHudCurrent}：{simActiveState}
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                          <span className="break-all">
+                            {t.simHudCurrent}：{simActiveState}
+                          </span>
                         </span>
 
-                        {activeSimNode.meta?.isAsync && (
+                        {activeSimNode?.meta?.isAsync && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-violet-700 dark:text-violet-300">
                             <Zap className="h-2.5 w-2.5" />
                             ASYNC
                             {activeSimNode.meta.timeoutMs ? ` · ${activeSimNode.meta.timeoutMs}ms` : ''}
                           </span>
                         )}
-                        {activeSimNode.type === 'final' && (
+                        {activeSimNode?.type === 'final' && (
                           <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                             <CheckCircle2 className="h-2.5 w-2.5" />
                             FINAL
@@ -2226,6 +3159,19 @@ function CanvasInner({
                           {t.dockStepCount(simLogs.length)}
                         </span>
                       </div>
+
+                      {/* onDone Join Fired Banner */}
+                      {simLastOnDone && (
+                        <div className="flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/12 px-2.5 py-1.5 text-[11.5px] font-semibold text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/45 dark:text-violet-200">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                          <span>
+                            {t.simOnDoneBanner(
+                              shortStateName(simLastOnDone.containerPath),
+                              shortStateName(simLastOnDone.targetPath),
+                            )}
+                          </span>
+                        </div>
+                      )}
 
                       {/* Full, Untruncated Business Description */}
                       <div className="rounded-lg border border-slate-200/90 bg-slate-50/90 px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-100">
@@ -2298,14 +3244,14 @@ function CanvasInner({
 
                               return (
                                 <button
-                                  key={`${ev.kind}-${ev.event}`}
+                                  key={`${ev.sourcePath}-${ev.kind}-${ev.event}`}
                                   type="button"
                                   disabled={blocked}
                                   onMouseEnter={() => {
-                                    if (!blocked && activeBranch?.target && simActiveState) {
+                                    if (!blocked && activeBranch?.resolvedTargetPath) {
                                       setHoveredSimPreview({
-                                        source: simActiveState,
-                                        target: activeBranch.target,
+                                        source: ev.sourcePath,
+                                        target: activeBranch.resolvedTargetPath,
                                       });
                                     }
                                   }}
@@ -2316,10 +3262,18 @@ function CanvasInner({
                                     setSelectedStateId(null);
                                     setHoveredStateId(null);
                                     setHoveredEdgeId(null);
-                                    onSimSendEvent(rawTrigger, display);
+                                    onSimSendEvent(
+                                      rawTrigger,
+                                      ev.regionLabel ? `[${ev.regionLabel}] ${display}` : display,
+                                    );
                                   }}
                                   className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition ${btnTone}`}
                                 >
+                                  {ev.regionLabel && (
+                                    <span className="rounded bg-black/15 px-1.5 py-0.2 text-[10px] font-bold tracking-tight dark:bg-white/15">
+                                      {ev.regionLabel}
+                                    </span>
+                                  )}
                                   <Play className="h-3 w-3 fill-current opacity-85" />
                                   <span>{display}</span>
                                   <span className="text-[11px] font-normal opacity-90">
@@ -2366,6 +3320,7 @@ function CanvasInner({
                   </div>
                 </div>
               </div>
+                )
               )}
 
               {/* TAB 2: READ-ONLY NODE / EDGE ANALYSIS PANEL (Zero Canvas Obstruction!) */}
@@ -2395,6 +3350,12 @@ function CanvasInner({
                         {selectedNodeConfig.type === 'final' && (
                           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                             FINAL
+                          </span>
+                        )}
+                        {formatCapacity(selectedNodeConfig.meta?.capacity) && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                            <Gauge className="h-2.5 w-2.5" />
+                            {formatCapacity(selectedNodeConfig.meta?.capacity)}
                           </span>
                         )}
                         {isSimulateMode && (
@@ -2428,7 +3389,13 @@ function CanvasInner({
                                 {inc.from}
                               </span>
                               <span className="opacity-50">via</span>
-                              <span>{inc.kind === 'after' ? `⏱ ${inc.event}ms` : inc.event}</span>
+                              <span>
+                                {inc.kind === 'onDone'
+                                  ? '⚡ onDone'
+                                  : inc.kind === 'after'
+                                    ? `⏱ ${inc.event}ms`
+                                    : inc.event}
+                              </span>
                             </button>
                           ))}
                         </div>
@@ -2451,7 +3418,11 @@ function CanvasInner({
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700 transition hover:border-cyan-500/50 hover:bg-cyan-50/70 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-cyan-500/50 dark:hover:bg-slate-800"
                             >
                               <span className="font-semibold">
-                                {out.kind === 'after' ? `⏱ ${out.event}ms` : out.event}
+                                {out.kind === 'onDone'
+                                  ? '⚡ onDone'
+                                  : out.kind === 'after'
+                                    ? `⏱ ${out.event}ms`
+                                    : out.event}
                               </span>
                               {out.guard && (
                                 <span className="rounded bg-amber-500/15 px-1 text-[10px] text-amber-700 dark:text-amber-300">
@@ -2525,7 +3496,11 @@ function CanvasInner({
                         className="rounded-lg border border-slate-200 bg-slate-50/90 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/80"
                       >
                         <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
-                          {item.kind === 'after' ? `⏱ after ${item.event}ms` : item.event}
+                          {item.kind === 'onDone'
+                            ? '⚡ onDone'
+                            : item.kind === 'after'
+                              ? `⏱ after ${item.event}ms`
+                              : item.event}
                         </div>
                         {item.guard && (
                           <div className="mt-1 font-mono text-[11px] text-amber-700 dark:text-amber-300">

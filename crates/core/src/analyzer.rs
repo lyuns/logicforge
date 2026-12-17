@@ -4,44 +4,166 @@ use chrono::Utc;
 
 use crate::model::{
     HealthIssue, HealthIssueCode, HealthMetrics, HealthReport, HealthSeverity, HealthStatus,
-    IdeaHealthSummary, StateMachineConfig, StateNodeType,
+    IdeaHealthSummary, StateMachineConfig, StateNodeConfig, StateNodeType,
 };
 
 #[derive(Debug, Clone)]
 struct NormalizedEdge {
     source: String,
-    target: String,
+    raw_target: String,
+    resolved_target: Option<String>,
     event: String,
     guard: Option<String>,
 }
 
-struct MachineGraph {
-    state_ids: Vec<String>,
+struct IndexedNode<'a> {
+    parent: Option<String>,
+    eff_type: StateNodeType,
+    node: &'a StateNodeConfig,
+}
+
+struct MachineGraph<'a> {
+    state_paths: Vec<String>,
     state_set: BTreeSet<String>,
+    nodes: BTreeMap<String, IndexedNode<'a>>,
     edges_by_state: BTreeMap<String, Vec<NormalizedEdge>>,
     all_edges: Vec<NormalizedEdge>,
 }
 
-fn build_graph(machine: &StateMachineConfig) -> MachineGraph {
-    let state_ids: Vec<String> = machine.states.keys().cloned().collect();
-    let state_set: BTreeSet<String> = state_ids.iter().cloned().collect();
+fn collect_nodes<'a>(
+    prefix: Option<&str>,
+    states: &'a BTreeMap<String, StateNodeConfig>,
+    nodes: &mut BTreeMap<String, IndexedNode<'a>>,
+    id_map: &mut HashMap<String, String>,
+) {
+    for (key, node) in states {
+        let path = match prefix {
+            Some(p) => format!("{p}.{key}"),
+            None => key.clone(),
+        };
+        if let Some(custom_id) = node.id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            id_map.insert(custom_id.to_string(), path.clone());
+        }
+        let eff_type = node.effective_type();
+        nodes.insert(
+            path.clone(),
+            IndexedNode {
+                parent: prefix.map(str::to_string),
+                eff_type,
+                node,
+            },
+        );
+        if !node.states.is_empty() {
+            collect_nodes(Some(&path), &node.states, nodes, id_map);
+        }
+    }
+}
+
+/// Resolves XState v5 transition target syntax:
+/// - `#customId` or `#customId.child` (or `#machineId.path`)
+/// - `.child` or `.child.grandchild` (relative child of `source_path`)
+/// - sibling or ancestor-scoped paths (`Retrying`, `Parent.Child`, `Published`)
+fn resolve_target(
+    machine_id: &str,
+    source_path: &str,
+    source_parent: Option<&str>,
+    raw_target: &str,
+    state_set: &BTreeSet<String>,
+    id_map: &HashMap<String, String>,
+) -> Option<String> {
+    let trimmed = raw_target.trim();
+    if trimmed.is_empty() {
+        return Some(source_path.to_string());
+    }
+
+    // 1. Absolute ID reference: `#id` or `#id.sub.path`
+    if let Some(after_hash) = trimmed.strip_prefix('#') {
+        let (id_head, rest) = match after_hash.split_once('.') {
+            Some((h, r)) => (h, Some(r)),
+            None => (after_hash, None),
+        };
+        if id_head == machine_id {
+            if let Some(r) = rest {
+                if state_set.contains(r) {
+                    return Some(r.to_string());
+                }
+            }
+        }
+        if let Some(base_path) = id_map.get(id_head) {
+            let candidate = match rest {
+                Some(r) => format!("{base_path}.{r}"),
+                None => base_path.clone(),
+            };
+            if state_set.contains(&candidate) {
+                return Some(candidate);
+            }
+        }
+        return None;
+    }
+
+    // 2. Relative child reference: `.child` or `.child.grandchild`
+    if let Some(child_rel) = trimmed.strip_prefix('.') {
+        let candidate = format!("{source_path}.{child_rel}");
+        if state_set.contains(&candidate) {
+            return Some(candidate);
+        }
+        return None;
+    }
+
+    // 3. Walk up scopes from `source_parent` to root
+    let mut scope: Option<&str> = source_parent;
+    loop {
+        let candidate = match scope {
+            Some(p) => format!("{p}.{trimmed}"),
+            None => trimmed.to_string(),
+        };
+        if state_set.contains(&candidate) {
+            return Some(candidate);
+        }
+        match scope {
+            Some(p) => {
+                scope = p.rsplit_once('.').map(|(parent, _)| parent);
+            }
+            None => break,
+        }
+    }
+
+    None
+}
+
+fn build_graph(machine: &StateMachineConfig) -> MachineGraph<'_> {
+    let mut nodes: BTreeMap<String, IndexedNode<'_>> = BTreeMap::new();
+    let mut id_map: HashMap<String, String> = HashMap::new();
+    collect_nodes(None, &machine.states, &mut nodes, &mut id_map);
+
+    let state_paths: Vec<String> = nodes.keys().cloned().collect();
+    let state_set: BTreeSet<String> = state_paths.iter().cloned().collect();
     let mut edges_by_state: BTreeMap<String, Vec<NormalizedEdge>> = BTreeMap::new();
     let mut all_edges = Vec::new();
 
-    for (state_id, node) in &machine.states {
+    for (path, info) in &nodes {
         let mut edges = Vec::new();
+        let node = info.node;
 
         for (event, def) in &node.on {
             for tr in def.targets() {
-                let target = tr
-                    .target
-                    .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or(state_id.as_str())
-                    .to_string();
+                let raw = tr.target.as_deref().unwrap_or("");
+                let resolved = resolve_target(
+                    &machine.id,
+                    path,
+                    info.parent.as_deref(),
+                    raw,
+                    &state_set,
+                    &id_map,
+                );
                 edges.push(NormalizedEdge {
-                    source: state_id.clone(),
-                    target,
+                    source: path.clone(),
+                    raw_target: if raw.is_empty() {
+                        path.clone()
+                    } else {
+                        raw.to_string()
+                    },
+                    resolved_target: resolved,
                     event: event.clone(),
                     guard: tr.guard.clone(),
                 });
@@ -50,49 +172,151 @@ fn build_graph(machine: &StateMachineConfig) -> MachineGraph {
 
         for (delay, def) in &node.after {
             for tr in def.targets() {
-                let target = tr
-                    .target
-                    .as_deref()
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or(state_id.as_str())
-                    .to_string();
+                let raw = tr.target.as_deref().unwrap_or("");
+                let resolved = resolve_target(
+                    &machine.id,
+                    path,
+                    info.parent.as_deref(),
+                    raw,
+                    &state_set,
+                    &id_map,
+                );
                 edges.push(NormalizedEdge {
-                    source: state_id.clone(),
-                    target,
+                    source: path.clone(),
+                    raw_target: if raw.is_empty() {
+                        path.clone()
+                    } else {
+                        raw.to_string()
+                    },
+                    resolved_target: resolved,
                     event: delay.clone(),
                     guard: tr.guard.clone(),
                 });
             }
         }
 
+        for tr in node.on_done.targets() {
+            let raw = tr.target.as_deref().unwrap_or("");
+            let resolved = resolve_target(
+                &machine.id,
+                path,
+                info.parent.as_deref(),
+                raw,
+                &state_set,
+                &id_map,
+            );
+            edges.push(NormalizedEdge {
+                source: path.clone(),
+                raw_target: if raw.is_empty() {
+                    path.clone()
+                } else {
+                    raw.to_string()
+                },
+                resolved_target: resolved,
+                event: "onDone".to_string(),
+                guard: tr.guard.clone(),
+            });
+        }
+
         all_edges.extend(edges.iter().cloned());
-        edges_by_state.insert(state_id.clone(), edges);
+        edges_by_state.insert(path.clone(), edges);
     }
 
     MachineGraph {
-        state_ids,
+        state_paths,
         state_set,
+        nodes,
         edges_by_state,
         all_edges,
     }
 }
 
-/// BFS reachability starting from `machine.initial` over valid state targets.
-fn find_reachable(initial: &str, graph: &MachineGraph) -> BTreeSet<String> {
+/// Checks whether a state (or region) can reach at least one `Final` state within its subtree.
+fn region_can_reach_final(
+    path: &str,
+    graph: &MachineGraph<'_>,
+    reachable: &BTreeSet<String>,
+) -> bool {
+    if !reachable.contains(path) {
+        return false;
+    }
+    let Some(info) = graph.nodes.get(path) else {
+        return false;
+    };
+    match info.eff_type {
+        StateNodeType::Final => true,
+        StateNodeType::Atomic => false,
+        StateNodeType::Compound => info.node.states.keys().any(|child_key| {
+            let child_path = format!("{path}.{child_key}");
+            reachable.contains(&child_path)
+                && graph
+                    .nodes
+                    .get(&child_path)
+                    .map(|c| c.eff_type == StateNodeType::Final)
+                    .unwrap_or(false)
+        }),
+        StateNodeType::Parallel => {
+            !info.node.states.is_empty()
+                && info.node.states.keys().all(|child_key| {
+                    let child_path = format!("{path}.{child_key}");
+                    region_can_reach_final(&child_path, graph, reachable)
+                })
+        }
+    }
+}
+
+/// Hierarchical BFS reachability:
+/// - Entering a `compound` state automatically enters its `initial` child
+/// - Entering a `parallel` state automatically enters ALL child regions simultaneously
+/// - Entering any nested target automatically marks its ancestors as active/reachable
+fn find_reachable(machine: &StateMachineConfig, graph: &MachineGraph<'_>) -> BTreeSet<String> {
     let mut visited = BTreeSet::new();
-    if !graph.state_set.contains(initial) {
-        return visited;
+    let mut queue = VecDeque::new();
+
+    let enqueue = |p: String, visited: &mut BTreeSet<String>, queue: &mut VecDeque<String>| {
+        if graph.state_set.contains(&p) && visited.insert(p.clone()) {
+            queue.push_back(p);
+        }
+    };
+
+    if machine.machine_type == Some(StateNodeType::Parallel) {
+        for top_key in machine.states.keys() {
+            enqueue(top_key.clone(), &mut visited, &mut queue);
+        }
+    } else if graph.state_set.contains(&machine.initial) {
+        enqueue(machine.initial.clone(), &mut visited, &mut queue);
     }
 
-    let mut queue = VecDeque::new();
-    visited.insert(initial.to_string());
-    queue.push_back(initial.to_string());
-
     while let Some(curr) = queue.pop_front() {
+        // Also ensure ancestors of any directly targeted nested state are marked reachable
+        if let Some(info) = graph.nodes.get(&curr) {
+            if let Some(parent) = &info.parent {
+                enqueue(parent.clone(), &mut visited, &mut queue);
+            }
+
+            // Structural entry into child states
+            match info.eff_type {
+                StateNodeType::Compound => {
+                    if let Some(init) = info.node.initial.as_deref() {
+                        let child_path = format!("{curr}.{init}");
+                        enqueue(child_path, &mut visited, &mut queue);
+                    }
+                }
+                StateNodeType::Parallel => {
+                    for child_key in info.node.states.keys() {
+                        let child_path = format!("{curr}.{child_key}");
+                        enqueue(child_path, &mut visited, &mut queue);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Explicit outgoing transitions (on, after, onDone)
         if let Some(outgoing) = graph.edges_by_state.get(&curr) {
             for edge in outgoing {
-                if graph.state_set.contains(&edge.target) && visited.insert(edge.target.clone()) {
-                    queue.push_back(edge.target.clone());
+                if let Some(target) = &edge.resolved_target {
+                    enqueue(target.clone(), &mut visited, &mut queue);
                 }
             }
         }
@@ -102,7 +326,7 @@ fn find_reachable(initial: &str, graph: &MachineGraph) -> BTreeSet<String> {
 }
 
 struct TarjanState<'a> {
-    graph: &'a MachineGraph,
+    graph: &'a MachineGraph<'a>,
     index: usize,
     indices: HashMap<&'a str, usize>,
     lowlink: HashMap<&'a str, usize>,
@@ -112,7 +336,7 @@ struct TarjanState<'a> {
 }
 
 impl<'a> TarjanState<'a> {
-    fn new(graph: &'a MachineGraph) -> Self {
+    fn new(graph: &'a MachineGraph<'a>) -> Self {
         Self {
             graph,
             index: 0,
@@ -125,7 +349,7 @@ impl<'a> TarjanState<'a> {
     }
 
     fn run(mut self) -> Vec<Vec<String>> {
-        for state_id in &self.graph.state_ids {
+        for state_id in &self.graph.state_paths {
             let v = state_id.as_str();
             if !self.indices.contains_key(v) {
                 self.strong_connect(v);
@@ -143,19 +367,21 @@ impl<'a> TarjanState<'a> {
 
         if let Some(edges) = self.graph.edges_by_state.get(v) {
             for edge in edges {
-                let w = edge.target.as_str();
-                if !self.graph.state_set.contains(w) {
+                let Some(target) = edge.resolved_target.as_deref() else {
+                    continue;
+                };
+                if !self.graph.state_set.contains(target) {
                     continue;
                 }
-                if !self.indices.contains_key(w) {
-                    self.strong_connect(w);
-                    let lw = self.lowlink[w];
+                if !self.indices.contains_key(target) {
+                    self.strong_connect(target);
+                    let lw = self.lowlink[target];
                     let lv = self.lowlink.get_mut(v).expect("v must exist in lowlink");
                     if lw < *lv {
                         *lv = lw;
                     }
-                } else if self.on_stack.contains(w) {
-                    let iw = self.indices[w];
+                } else if self.on_stack.contains(target) {
+                    let iw = self.indices[target];
                     let lv = self.lowlink.get_mut(v).expect("v must exist in lowlink");
                     if iw < *lv {
                         *lv = iw;
@@ -183,7 +409,11 @@ impl<'a> TarjanState<'a> {
                     .graph
                     .edges_by_state
                     .get(single)
-                    .map(|edges| edges.iter().any(|e| e.target == *single))
+                    .map(|edges| {
+                        edges
+                            .iter()
+                            .any(|e| e.resolved_target.as_deref() == Some(single.as_str()))
+                    })
                     .unwrap_or(false);
                 if has_self_loop {
                     self.cyclic_sccs.push(component);
@@ -221,13 +451,43 @@ fn is_timeout_event(event: &str) -> bool {
         .any(|tok| tok.contains("EXPIRE") || tok.contains("DEADLINE"))
 }
 
-/// Runs deterministic static graph topology & engineering health analysis on a `StateMachineConfig`.
+fn has_ancestor_exit(path: &str, graph: &MachineGraph<'_>) -> bool {
+    let mut curr = graph.nodes.get(path).and_then(|n| n.parent.as_deref());
+    while let Some(ancestor) = curr {
+        if let Some(edges) = graph.edges_by_state.get(ancestor) {
+            if edges
+                .iter()
+                .any(|e| e.event != "onDone" && e.resolved_target.is_some())
+            {
+                return true;
+            }
+        }
+        curr = graph.nodes.get(ancestor).and_then(|n| n.parent.as_deref());
+    }
+    false
+}
+
+fn container_has_escaping_edge(container_path: &str, graph: &MachineGraph<'_>) -> bool {
+    let prefix = format!("{container_path}.");
+    graph.all_edges.iter().any(|e| {
+        if e.source == container_path || e.source.starts_with(&prefix) {
+            if let Some(target) = &e.resolved_target {
+                return target != container_path && !target.starts_with(&prefix);
+            }
+        }
+        false
+    })
+}
+
+/// Runs deterministic static graph topology & engineering health analysis on a `StateMachineConfig`
+/// (supports flat, nested compound, and parallel statecharts).
 pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
     let mut issues: Vec<HealthIssue> = Vec::new();
     let graph = build_graph(machine);
+    let is_root_parallel = machine.machine_type == Some(StateNodeType::Parallel);
 
     // 1. Empty states check
-    if graph.state_ids.is_empty() {
+    if graph.state_paths.is_empty() {
         issues.push(HealthIssue {
             code: HealthIssueCode::EmptyStates,
             severity: HealthSeverity::Error,
@@ -239,8 +499,8 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         });
     }
 
-    // 2. Initial state existence check
-    if !graph.state_set.contains(&machine.initial) {
+    // 2. Root initial state existence check (unless root machine itself is parallel)
+    if !is_root_parallel && !machine.states.contains_key(&machine.initial) {
         issues.push(HealthIssue {
             code: HealthIssueCode::InvalidInitialState,
             severity: HealthSeverity::Error,
@@ -255,19 +515,89 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         });
     }
 
-    // 3. Broken transition targets
+    // 3. Compound / Parallel structural checks (valid initial, non-empty children)
+    for (path, info) in &graph.nodes {
+        match info.eff_type {
+            StateNodeType::Compound => {
+                if info.node.states.is_empty() {
+                    issues.push(HealthIssue {
+                        code: HealthIssueCode::EmptyContainerState,
+                        severity: HealthSeverity::Error,
+                        message: format!(
+                            "复合状态 \"{}\" (type: \"compound\") 未定义任何子状态（states 为空）。",
+                            path
+                        ),
+                        suggestion: format!(
+                            "在 \"{}.states\" 中添加子状态并指定 initial，或将其 type 改为 \"atomic\"。",
+                            path
+                        ),
+                        state_id: Some(path.clone()),
+                        related_states: Vec::new(),
+                        event: None,
+                    });
+                } else {
+                    let init_valid = info
+                        .node
+                        .initial
+                        .as_deref()
+                        .map(|i| info.node.states.contains_key(i))
+                        .unwrap_or(false);
+                    if !init_valid {
+                        let shown = info.node.initial.as_deref().unwrap_or("<missing>");
+                        issues.push(HealthIssue {
+                            code: HealthIssueCode::InvalidCompoundInitial,
+                            severity: HealthSeverity::Error,
+                            message: format!(
+                                "复合状态 \"{}\" 缺少有效的 initial 子状态（当前为 \"{}\"）。",
+                                path, shown
+                            ),
+                            suggestion: format!(
+                                "在 \"{}\" 上设置 initial 为其 states 中的某个直接子状态名。",
+                                path
+                            ),
+                            state_id: Some(path.clone()),
+                            related_states: Vec::new(),
+                            event: None,
+                        });
+                    }
+                }
+            }
+            StateNodeType::Parallel => {
+                if info.node.states.is_empty() {
+                    issues.push(HealthIssue {
+                        code: HealthIssueCode::EmptyContainerState,
+                        severity: HealthSeverity::Error,
+                        message: format!(
+                            "并行状态 \"{}\" (type: \"parallel\") 未定义任何并行区域（states 为空）。",
+                            path
+                        ),
+                        suggestion: format!(
+                            "在 \"{}.states\" 中至少添加两个并行区域（如 RegionA / RegionB）。",
+                            path
+                        ),
+                        state_id: Some(path.clone()),
+                        related_states: Vec::new(),
+                        event: None,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 4. Broken transition targets (supporting #, .child, Parent.Child, sibling)
     for edge in &graph.all_edges {
-        if !graph.state_set.contains(&edge.target) {
+        if edge.resolved_target.is_none() {
             issues.push(HealthIssue {
                 code: HealthIssueCode::BrokenTransitionTarget,
                 severity: HealthSeverity::Error,
                 message: format!(
                     "状态 \"{}\" 在事件 \"{}\" 下指向了不存在的目标状态 \"{}\"。",
-                    edge.source, edge.event, edge.target
+                    edge.source, edge.event, edge.raw_target
                 ),
                 suggestion: format!(
-                    "检查目标状态名拼写，或在 states 中创建 \"{}\" 节点。",
-                    edge.target
+                    "检查目标状态路径拼写（支持同级名、Parent.Child、.child 或 #id），或在对应作用域创建 \"{}\"。",
+                    edge.raw_target
                 ),
                 state_id: Some(edge.source.clone()),
                 related_states: Vec::new(),
@@ -276,20 +606,18 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         }
     }
 
-    // 4. Unreachable island states (BFS from initial)
-    let reachable = find_reachable(&machine.initial, &graph);
-    if graph.state_set.contains(&machine.initial) {
-        for state_id in &graph.state_ids {
-            if !reachable.contains(state_id) {
+    // 5. Hierarchical BFS reachability (covers root + every region & nested compound state)
+    let reachable = find_reachable(machine, &graph);
+    let root_valid = is_root_parallel || machine.states.contains_key(&machine.initial);
+    if root_valid {
+        for path in &graph.state_paths {
+            if !reachable.contains(path) {
                 issues.push(HealthIssue {
                     code: HealthIssueCode::UnreachableState,
                     severity: HealthSeverity::Warning,
-                    message: format!(
-                        "状态 \"{}\" 是不可达孤岛状态，无法从初始状态 \"{}\" 到达。",
-                        state_id, machine.initial
-                    ),
-                    suggestion: format!("添加指向 \"{}\" 的入边事件，或删除该冗余状态。", state_id),
-                    state_id: Some(state_id.clone()),
+                    message: format!("状态 \"{}\" 是不可达孤岛状态，无法从初始入口到达。", path),
+                    suggestion: format!("添加指向 \"{}\" 的入边事件，或删除该冗余状态。", path),
+                    state_id: Some(path.clone()),
                     related_states: Vec::new(),
                     event: None,
                 });
@@ -297,22 +625,74 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         }
     }
 
-    // 5. Per-state dead-end, final-state integrity, and async resilience checks
+    // 6. Parallel & Compound `onDone` join feasibility checks
+    for (path, info) in &graph.nodes {
+        if info.node.on_done.is_empty() {
+            continue;
+        }
+        match info.eff_type {
+            StateNodeType::Parallel => {
+                for region_key in info.node.states.keys() {
+                    let region_path = format!("{path}.{region_key}");
+                    if !region_can_reach_final(&region_path, &graph, &reachable) {
+                        issues.push(HealthIssue {
+                            code: HealthIssueCode::ParallelRegionMissingFinal,
+                            severity: HealthSeverity::Warning,
+                            message: format!(
+                                "并行状态 \"{}\" 定义了 onDone，但区域 \"{}\" 缺少可达终态（type: \"final\"），onDone 将永远无法触发。",
+                                path, region_key
+                            ),
+                            suggestion: format!(
+                                "在并行区域 \"{}\" 中添加至少一个可达的 final 终态，使所有区域都能汇聚触发 onDone。",
+                                region_path
+                            ),
+                            state_id: Some(region_path),
+                            related_states: vec![path.clone()],
+                            event: Some("onDone".to_string()),
+                        });
+                    }
+                }
+            }
+            StateNodeType::Compound => {
+                if !region_can_reach_final(path, &graph, &reachable) {
+                    issues.push(HealthIssue {
+                        code: HealthIssueCode::CompoundMissingFinalForOnDone,
+                        severity: HealthSeverity::Warning,
+                        message: format!(
+                            "复合状态 \"{}\" 定义了 onDone，但其子状态中缺少可达的 final 终态，onDone 无法触发。",
+                            path
+                        ),
+                        suggestion: format!(
+                            "在 \"{}.states\" 中添加可达的 type: \"final\" 子状态。",
+                            path
+                        ),
+                        state_id: Some(path.clone()),
+                        related_states: Vec::new(),
+                        event: Some("onDone".to_string()),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 7. Per-state dead-end, final-state integrity, and async resilience checks
     let mut final_states = 0usize;
     let mut async_states = 0usize;
 
-    for (state_id, node) in &machine.states {
+    for (path, info) in &graph.nodes {
+        let node = info.node;
         let outgoing = graph
             .edges_by_state
-            .get(state_id)
+            .get(path)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let valid_outgoing = outgoing
             .iter()
-            .filter(|e| graph.state_set.contains(&e.target))
+            .filter(|e| e.resolved_target.is_some())
             .count();
 
-        if node.node_type == StateNodeType::Final {
+        if info.eff_type == StateNodeType::Final {
             final_states += 1;
             if !outgoing.is_empty() {
                 issues.push(HealthIssue {
@@ -320,12 +700,12 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
                     severity: HealthSeverity::Warning,
                     message: format!(
                         "终态 \"{}\" (type: \"final\") 不应包含向外流转的事件（当前有 {} 条出边）。",
-                        state_id,
+                        path,
                         outgoing.len()
                     ),
                     suggestion: "移除终态上的 on/after 转移，或将其 type 改为 \"atomic\"。"
                         .to_string(),
-                    state_id: Some(state_id.clone()),
+                    state_id: Some(path.clone()),
                     related_states: Vec::new(),
                     event: None,
                 });
@@ -333,23 +713,65 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
             continue;
         }
 
-        // 5a. Dead-end non-final state
-        if valid_outgoing == 0 {
-            issues.push(HealthIssue {
-                code: HealthIssueCode::DeadEndState,
-                severity: HealthSeverity::Warning,
-                message: format!("非终态 \"{}\" 是死胡同状态，没有任何有效的向外流转事件。", state_id),
-                suggestion: format!(
-                    "如果 \"{}\" 表示流程结束，请将其 type 标记为 \"final\"；否则请补充流转事件。",
-                    state_id
-                ),
-                state_id: Some(state_id.clone()),
-                related_states: Vec::new(),
-                event: None,
-            });
+        // Dead-end check:
+        // - Atomic state: dead-end if 0 valid outgoing edges and no ancestor handles events
+        // - Container state (compound/parallel): dead-end only if no valid outgoing/escaping edges
+        //   AND it isn't a completing region/container with reachable final children
+        match info.eff_type {
+            StateNodeType::Atomic => {
+                if valid_outgoing == 0 && !has_ancestor_exit(path, &graph) {
+                    issues.push(HealthIssue {
+                        code: HealthIssueCode::DeadEndState,
+                        severity: HealthSeverity::Warning,
+                        message: format!(
+                            "非终态 \"{}\" 是死胡同状态，没有任何有效的向外流转事件。",
+                            path
+                        ),
+                        suggestion: format!(
+                            "如果 \"{}\" 表示流程结束，请将其 type 标记为 \"final\"；否则请补充流转事件。",
+                            path
+                        ),
+                        state_id: Some(path.clone()),
+                        related_states: Vec::new(),
+                        event: None,
+                    });
+                }
+            }
+            StateNodeType::Compound | StateNodeType::Parallel => {
+                let is_region_in_parallel = info
+                    .parent
+                    .as_deref()
+                    .and_then(|p| graph.nodes.get(p))
+                    .map(|p| p.eff_type == StateNodeType::Parallel)
+                    .unwrap_or(false);
+                let has_internal_final = region_can_reach_final(path, &graph, &reachable);
+                if valid_outgoing == 0
+                    && !container_has_escaping_edge(path, &graph)
+                    && !has_internal_final
+                    && !is_region_in_parallel
+                    && !info.node.states.is_empty()
+                {
+                    issues.push(HealthIssue {
+                        code: HealthIssueCode::DeadEndState,
+                        severity: HealthSeverity::Warning,
+                        message: format!(
+                            "容器状态 \"{}\" 既无出口转移（on / onDone），内部也无法到达终态。",
+                            path
+                        ),
+                        suggestion: format!(
+                            "为 \"{}\" 添加出口事件或 onDone（并在内部补全 final 子状态）。",
+                            path
+                        ),
+                        state_id: Some(path.clone()),
+                        related_states: Vec::new(),
+                        event: None,
+                    });
+                }
+            }
+            StateNodeType::Final => {}
         }
 
-        // 5b. Async resilience checks (ERROR + TIMEOUT)
+        // Async resilience checks (ERROR + TIMEOUT)
         let is_async = node.meta.as_ref().map(|m| m.is_async).unwrap_or(false);
         if is_async {
             async_states += 1;
@@ -363,13 +785,13 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
                     severity: HealthSeverity::Error,
                     message: format!(
                         "异步状态 \"{}\" (meta.isAsync: true) 缺少异常兜底分支（如 ERROR / FAIL / REJECT）。",
-                        state_id
+                        path
                     ),
                     suggestion: format!(
                         "在 \"{}.on\" 中补充失败/错误事件，引导至重试或失败处理状态。",
-                        state_id
+                        path
                     ),
-                    state_id: Some(state_id.clone()),
+                    state_id: Some(path.clone()),
                     related_states: Vec::new(),
                     event: None,
                 });
@@ -381,13 +803,13 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
                     severity: HealthSeverity::Warning,
                     message: format!(
                         "异步状态 \"{}\" (meta.isAsync: true) 缺少超时兜底（TIMEOUT 事件或 after 延迟转移）。",
-                        state_id
+                        path
                     ),
                     suggestion: format!(
                         "在 \"{}.on\" 中增加 TIMEOUT 事件，或配置 after 延迟转移，防止外部调用挂起导致永久卡死。",
-                        state_id
+                        path
                     ),
-                    state_id: Some(state_id.clone()),
+                    state_id: Some(path.clone()),
                     related_states: Vec::new(),
                     event: None,
                 });
@@ -395,7 +817,7 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         }
     }
 
-    // 6. Tarjan SCC analysis for trap infinite loops & unguarded retry cycles
+    // 8. Tarjan SCC analysis for trap infinite loops & unguarded retry cycles
     let cyclic_sccs = TarjanState::new(&graph).run();
     for scc in &cyclic_sccs {
         let scc_set: BTreeSet<&str> = scc.iter().map(String::as_str).collect();
@@ -405,10 +827,10 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         for u in scc {
             if let Some(edges) = graph.edges_by_state.get(u) {
                 for edge in edges {
-                    if !graph.state_set.contains(&edge.target) {
+                    let Some(target) = edge.resolved_target.as_deref() else {
                         continue;
-                    }
-                    if scc_set.contains(edge.target.as_str()) {
+                    };
+                    if scc_set.contains(target) {
                         internal_edges.push(edge);
                     } else {
                         exit_edges.push(edge);
@@ -417,9 +839,10 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
             }
         }
 
+        let ancestor_escape = scc.iter().any(|u| has_ancestor_exit(u, &graph));
         let cycle_label = scc.join(" -> ");
 
-        if exit_edges.is_empty() {
+        if exit_edges.is_empty() && !ancestor_escape {
             for state_id in scc {
                 let message = if scc.len() == 1 {
                     format!(
@@ -436,8 +859,9 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
                     code: HealthIssueCode::PotentialInfiniteLoop,
                     severity: HealthSeverity::Error,
                     message,
-                    suggestion: "为该环路中的至少一个状态增加出口转移（例如超过最大重试次数后转入 FAILED 终态）。"
-                        .to_string(),
+                    suggestion:
+                        "为该环路中的至少一个状态增加出口转移（例如超过最大重试次数后转入 FAILED 终态）。"
+                            .to_string(),
                     state_id: Some(state_id.clone()),
                     related_states: scc.clone(),
                     event: None,
@@ -468,8 +892,8 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         }
     }
 
-    // 7. No final state info notice
-    if !graph.state_ids.is_empty() && final_states == 0 {
+    // 9. No final state info notice
+    if !graph.state_paths.is_empty() && final_states == 0 {
         issues.push(HealthIssue {
             code: HealthIssueCode::NoFinalState,
             severity: HealthSeverity::Info,
@@ -482,7 +906,7 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         });
     }
 
-    // Index issues by stateId for canvas node highlighting
+    // Index issues by stateId (canonical dot-path) for canvas node highlighting
     let mut node_issues: BTreeMap<String, Vec<HealthIssue>> = BTreeMap::new();
     let mut error_count = 0usize;
     let mut warning_count = 0usize;
@@ -524,9 +948,9 @@ pub fn analyze_machine_health(machine: &StateMachineConfig) -> HealthReport {
         issues,
         node_issues,
         metrics: HealthMetrics {
-            total_states: graph.state_ids.len(),
+            total_states: graph.state_paths.len(),
             reachable_states: reachable.len(),
-            unreachable_states: graph.state_ids.len().saturating_sub(reachable.len()),
+            unreachable_states: graph.state_paths.len().saturating_sub(reachable.len()),
             final_states,
             async_states,
             total_transitions: graph.all_edges.len(),

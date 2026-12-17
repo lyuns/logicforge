@@ -215,6 +215,14 @@ pub struct PendingQuestionEntry {
     pub question: NodeAiQuestion,
 }
 
+/// Optional concurrency capacity limit on a parallel state or region (e.g. `4` or `"max 4 workers"`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CapacityLimit {
+    Count(u64),
+    Label(String),
+}
+
 /// Domain metadata attached to a state node (used by static analyzer, AI prompts & canvas badges).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StateMeta {
@@ -222,6 +230,8 @@ pub struct StateMeta {
     pub is_async: bool,
     #[serde(default, rename = "timeoutMs", skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<CapacityLimit>,
     #[serde(default, rename = "aiPrompt", skip_serializing_if = "Option::is_none")]
     pub ai_prompt: Option<String>,
     #[serde(default, rename = "aiQuestions", skip_serializing_if = "Vec::is_empty")]
@@ -251,19 +261,27 @@ impl Default for StateNodeType {
     }
 }
 
-/// Single state node definition inside `machine.states`.
+/// Single state node definition inside `machine.states` (supports recursive nested & parallel statecharts).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StateNodeConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     #[serde(default, rename = "type")]
     pub node_type: StateNodeType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<StateMeta>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub states: BTreeMap<String, StateNodeConfig>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on: BTreeMap<String, TransitionDef>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub after: BTreeMap<String, TransitionDef>,
+    #[serde(default, rename = "onDone", skip_serializing_if = "TransitionDef::is_empty")]
+    pub on_done: TransitionDef,
     #[serde(default, skip_serializing_if = "ActionList::is_empty")]
     pub entry: ActionList,
     #[serde(default, skip_serializing_if = "ActionList::is_empty")]
@@ -272,11 +290,37 @@ pub struct StateNodeConfig {
     pub tags: Vec<String>,
 }
 
-/// XState v5 compatible state machine configuration.
+impl StateNodeConfig {
+    /// Returns the effective XState v5 node type:
+    /// if `states` is non-empty and `node_type` was omitted (defaulting to `Atomic`),
+    /// it behaves as a `Compound` state (matching XState v5 semantics).
+    pub fn effective_type(&self) -> StateNodeType {
+        match self.node_type {
+            StateNodeType::Parallel => StateNodeType::Parallel,
+            StateNodeType::Final => StateNodeType::Final,
+            StateNodeType::Compound => StateNodeType::Compound,
+            StateNodeType::Atomic if !self.states.is_empty() => StateNodeType::Compound,
+            StateNodeType::Atomic => StateNodeType::Atomic,
+        }
+    }
+
+    pub fn count_recursive(&self) -> usize {
+        1 + self
+            .states
+            .values()
+            .map(StateNodeConfig::count_recursive)
+            .sum::<usize>()
+    }
+}
+
+/// XState v5 compatible state machine configuration (flat, nested compound, and parallel statecharts).
 /// Uses `BTreeMap` so serialized JSON key ordering is deterministic and Git-diff friendly.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateMachineConfig {
     pub id: String,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub machine_type: Option<StateNodeType>,
+    #[serde(default)]
     pub initial: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -290,12 +334,32 @@ impl StateMachineConfig {
         if self.id.trim().is_empty() {
             return Err(CoreError::Validation("machine.id is required".to_string()));
         }
-        if self.initial.trim().is_empty() {
+        let is_root_parallel = self.machine_type == Some(StateNodeType::Parallel);
+        if !is_root_parallel && self.initial.trim().is_empty() {
             return Err(CoreError::Validation(
                 "machine.initial is required".to_string(),
             ));
         }
         Ok(())
+    }
+
+    /// Total state count across all nesting levels.
+    pub fn total_state_count(&self) -> usize {
+        self.states
+            .values()
+            .map(StateNodeConfig::count_recursive)
+            .sum()
+    }
+
+    /// Finds a state node by dot-delimited canonical path (e.g. `"Releasing.Build.Compiling"` or `"IDLE"`).
+    pub fn find_state_mut(&mut self, path: &str) -> Option<&mut StateNodeConfig> {
+        let mut parts = path.split('.');
+        let first = parts.next()?;
+        let mut curr = self.states.get_mut(first)?;
+        for seg in parts {
+            curr = curr.states.get_mut(seg)?;
+        }
+        Some(curr)
     }
 }
 
@@ -369,6 +433,10 @@ pub enum HealthSeverity {
 pub enum HealthIssueCode {
     EmptyStates,
     InvalidInitialState,
+    InvalidCompoundInitial,
+    EmptyContainerState,
+    ParallelRegionMissingFinal,
+    CompoundMissingFinalForOnDone,
     BrokenTransitionTarget,
     UnreachableState,
     DeadEndState,

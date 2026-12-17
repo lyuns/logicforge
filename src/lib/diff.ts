@@ -1,5 +1,6 @@
 import type { IdeaDocument, StateMachineConfig } from '../types';
 import { normalizeTransitionList } from '../types';
+import { collectStateIndex, effectiveNodeType } from './stateTree';
 
 export interface MachineDiffItem {
   kind: 'added' | 'removed' | 'modified';
@@ -25,16 +26,18 @@ export function computeMachineDiff(
     });
   }
 
-  const baseStates = new Set(Object.keys(baseline.states ?? {}));
-  const currStates = new Set(Object.keys(current.states ?? {}));
+  const baseIdx = collectStateIndex(baseline);
+  const currIdx = collectStateIndex(current);
+  const baseStates = baseIdx.pathSet;
+  const currStates = currIdx.pathSet;
 
   for (const id of currStates) {
     if (!baseStates.has(id)) {
-      const node = current.states[id]!;
+      const node = currIdx.nodes.get(id)!.node;
       items.push({
         kind: 'added',
         path: `states.${id}`,
-        detail: `新增状态 "${id}" (type=${node.type ?? 'atomic'}, isAsync=${Boolean(node.meta?.isAsync)})`,
+        detail: `新增状态 "${id}" (type=${effectiveNodeType(node)}, isAsync=${Boolean(node.meta?.isAsync)})`,
       });
     }
   }
@@ -51,14 +54,33 @@ export function computeMachineDiff(
 
   for (const id of currStates) {
     if (!baseStates.has(id)) continue;
-    const bNode = baseline.states[id]!;
-    const cNode = current.states[id]!;
+    const bNode = baseIdx.nodes.get(id)!.node;
+    const cNode = currIdx.nodes.get(id)!.node;
 
-    if ((bNode.type ?? 'atomic') !== (cNode.type ?? 'atomic')) {
+    if (effectiveNodeType(bNode) !== effectiveNodeType(cNode)) {
       items.push({
         kind: 'modified',
         path: `states.${id}.type`,
-        detail: `状态 "${id}" 类型由 "${bNode.type ?? 'atomic'}" 改为 "${cNode.type ?? 'atomic'}"`,
+        detail: `状态 "${id}" 类型由 "${effectiveNodeType(bNode)}" 改为 "${effectiveNodeType(cNode)}"`,
+      });
+    }
+
+    if ((bNode.initial ?? '') !== (cNode.initial ?? '')) {
+      items.push({
+        kind: 'modified',
+        path: `states.${id}.initial`,
+        detail: `复合状态 "${id}" 初始子状态改为 "${cNode.initial ?? ''}"`,
+      });
+    }
+
+    if (JSON.stringify(normalizeTransitionList(bNode.onDone)) !== JSON.stringify(normalizeTransitionList(cNode.onDone))) {
+      const targets = normalizeTransitionList(cNode.onDone)
+        .map((t) => `${t.target ?? id}${t.guard ? `[${t.guard}]` : ''}`)
+        .join(' | ');
+      items.push({
+        kind: 'modified',
+        path: `states.${id}.onDone`,
+        detail: `状态 "${id}" onDone 汇聚转移更新为 -> ${targets || '(无)'}`,
       });
     }
 
@@ -164,12 +186,16 @@ export function formatClaudeFeedbackMarkdown(
           })
           .join('\n');
 
-  const promptEntries = Object.entries(current.states ?? {})
-    .map(([stateId, node]) => ({ stateId, prompt: node.meta?.aiPrompt?.trim() ?? '' }))
+  const currIndex = collectStateIndex(current);
+  const promptEntries = currIndex.paths
+    .map((stateId) => ({
+      stateId,
+      prompt: currIndex.nodes.get(stateId)?.node.meta?.aiPrompt?.trim() ?? '',
+    }))
     .filter((entry) => entry.prompt.length > 0);
 
-  const pendingQuestions = Object.entries(current.states ?? {}).flatMap(([stateId, node]) =>
-    (node.meta?.aiQuestions ?? [])
+  const pendingQuestions = currIndex.paths.flatMap((stateId) =>
+    (currIndex.nodes.get(stateId)?.node.meta?.aiQuestions ?? [])
       .filter((q) => q.status === 'pending')
       .map((q) => ({ stateId, id: q.id, question: q.question })),
   );

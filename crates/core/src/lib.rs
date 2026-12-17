@@ -13,10 +13,10 @@ pub mod storage;
 pub use analyzer::{analyze_machine_health, summarize_health};
 pub use error::{CoreError, CoreResult};
 pub use model::{
-    validate_idea_id, ActionList, CreateIdeaInput, HealthIssue, HealthIssueCode, HealthMetrics,
-    HealthReport, HealthSeverity, HealthStatus, IdeaDocument, IdeaHealthSummary, IdeaSnapshot,
-    IdeaSnapshotMeta, IdeaSummary, IdeaWithHealth, LastModifiedBy, NodeAiQuestion, NodePosition,
-    NodeQuestionStatus, PendingQuestionEntry, StateMachineConfig, StateMeta, StateNodeConfig,
-    StateNodeType, TransitionDef, TransitionTarget, UpdateIdeaInput,
+    validate_idea_id, ActionList, CapacityLimit, CreateIdeaInput, HealthIssue, HealthIssueCode,
+    HealthMetrics, HealthReport, HealthSeverity, HealthStatus, IdeaDocument, IdeaHealthSummary,
+    IdeaSnapshot, IdeaSnapshotMeta, IdeaSummary, IdeaWithHealth, LastModifiedBy, NodeAiQuestion,
+    NodePosition, NodeQuestionStatus, PendingQuestionEntry, StateMachineConfig, StateMeta,
+    StateNodeConfig, StateNodeType, TransitionDef, TransitionTarget, UpdateIdeaInput,
 };
 pub use storage::{resolve_default_data_dir, IdeaStore};
